@@ -9146,12 +9146,192 @@ static struct ufs_hba_variant_params ufs_hba_vps = {
 	.ondemand_data.downdifferential	= 5,
 };
 
+#define SPARTAN_UFS_IOCTL_QUERY 0x5388
+
+struct spartan_ufs_ioctl_query_data {
+	__u32 opcode;
+	__u8 idn;
+	__u16 buf_size;
+	__u8 buffer[0];
+};
+
+static int ufshcd_spartan_query_ioctl(struct ufs_hba *hba, u8 lun,
+				      void __user *buffer)
+{
+	struct spartan_ufs_ioctl_query_data *ioctl_data;
+	int err = 0, length = 0;
+	void *data_ptr = NULL;
+	bool flag = false;
+	u32 att = 0;
+	u8 index = 0;
+	u8 *desc = NULL;
+
+	ioctl_data = kzalloc(sizeof(*ioctl_data), GFP_KERNEL);
+	if (!ioctl_data)
+		return -ENOMEM;
+
+	if (copy_from_user(ioctl_data, buffer, sizeof(*ioctl_data))) {
+		err = -EFAULT;
+		goto out_release;
+	}
+
+	switch (ioctl_data->opcode) {
+	case UPIU_QUERY_OPCODE_READ_DESC:
+		switch (ioctl_data->idn) {
+		case QUERY_DESC_IDN_DEVICE:
+		case QUERY_DESC_IDN_CONFIGURATION:
+		case QUERY_DESC_IDN_INTERCONNECT:
+		case QUERY_DESC_IDN_GEOMETRY:
+		case QUERY_DESC_IDN_POWER:
+		case QUERY_DESC_IDN_HEALTH:
+			index = 0;
+			break;
+		case QUERY_DESC_IDN_UNIT:
+			if (!ufs_is_valid_unit_desc_lun(&hba->dev_info, lun)) {
+				err = -EINVAL;
+				goto out_release;
+			}
+			index = lun;
+			break;
+		default:
+			err = -EINVAL;
+			goto out_release;
+		}
+		length = min_t(int, QUERY_DESC_MAX_SIZE, ioctl_data->buf_size);
+		desc = kzalloc(length, GFP_KERNEL);
+		if (!desc) {
+			err = -ENOMEM;
+			goto out_release;
+		}
+		err = ufshcd_query_descriptor_retry(hba, ioctl_data->opcode,
+						    ioctl_data->idn, index, 0,
+						    desc, &length);
+		break;
+	case UPIU_QUERY_OPCODE_READ_ATTR:
+		switch (ioctl_data->idn) {
+		case QUERY_ATTR_IDN_BOOT_LU_EN:
+		case QUERY_ATTR_IDN_POWER_MODE:
+		case QUERY_ATTR_IDN_ACTIVE_ICC_LVL:
+		case QUERY_ATTR_IDN_OOO_DATA_EN:
+		case QUERY_ATTR_IDN_BKOPS_STATUS:
+		case QUERY_ATTR_IDN_PURGE_STATUS:
+		case QUERY_ATTR_IDN_MAX_DATA_IN:
+		case QUERY_ATTR_IDN_MAX_DATA_OUT:
+		case QUERY_ATTR_IDN_REF_CLK_FREQ:
+		case QUERY_ATTR_IDN_CONF_DESC_LOCK:
+		case QUERY_ATTR_IDN_MAX_NUM_OF_RTT:
+		case QUERY_ATTR_IDN_EE_CONTROL:
+		case QUERY_ATTR_IDN_EE_STATUS:
+		case QUERY_ATTR_IDN_SECONDS_PASSED:
+			index = 0;
+			break;
+		case QUERY_ATTR_IDN_DYN_CAP_NEEDED:
+		case QUERY_ATTR_IDN_CORR_PRG_BLK_NUM:
+			index = lun;
+			break;
+		default:
+			err = -EINVAL;
+			goto out_release;
+		}
+		err = ufshcd_query_attr(hba, ioctl_data->opcode,
+					ioctl_data->idn, index, 0, &att);
+		break;
+	case UPIU_QUERY_OPCODE_WRITE_ATTR:
+		if (copy_from_user(&att, buffer + sizeof(*ioctl_data), sizeof(u32))) {
+			err = -EFAULT;
+			goto out_release;
+		}
+		if (ioctl_data->idn != QUERY_ATTR_IDN_BOOT_LU_EN || !att) {
+			err = -EINVAL;
+			goto out_release;
+		}
+		err = ufshcd_query_attr(hba, ioctl_data->opcode,
+					ioctl_data->idn, 0, 0, &att);
+		break;
+	case UPIU_QUERY_OPCODE_READ_FLAG:
+		switch (ioctl_data->idn) {
+		case QUERY_FLAG_IDN_FDEVICEINIT:
+		case QUERY_FLAG_IDN_PERMANENT_WPE:
+		case QUERY_FLAG_IDN_PWR_ON_WPE:
+		case QUERY_FLAG_IDN_BKOPS_EN:
+		case QUERY_FLAG_IDN_PURGE_ENABLE:
+		case QUERY_FLAG_IDN_FPHYRESOURCEREMOVAL:
+		case QUERY_FLAG_IDN_BUSY_RTC:
+			break;
+		default:
+			err = -EINVAL;
+			goto out_release;
+		}
+		err = ufshcd_query_flag(hba, ioctl_data->opcode,
+					ioctl_data->idn, 0, &flag);
+		break;
+	default:
+		err = -EINVAL;
+		goto out_release;
+	}
+
+	if (err)
+		goto out_release;
+
+	switch (ioctl_data->opcode) {
+	case UPIU_QUERY_OPCODE_READ_DESC:
+		ioctl_data->buf_size = min_t(int, ioctl_data->buf_size, length);
+		data_ptr = desc;
+		break;
+	case UPIU_QUERY_OPCODE_READ_ATTR:
+		ioctl_data->buf_size = sizeof(u32);
+		data_ptr = &att;
+		break;
+	case UPIU_QUERY_OPCODE_READ_FLAG:
+		ioctl_data->buf_size = 1;
+		data_ptr = &flag;
+		break;
+	case UPIU_QUERY_OPCODE_WRITE_ATTR:
+		goto out_release;
+	default:
+		err = -EINVAL;
+		goto out_release;
+	}
+
+	if (copy_to_user(buffer, ioctl_data, sizeof(*ioctl_data)) ||
+	    copy_to_user(buffer + sizeof(*ioctl_data), data_ptr,
+			 ioctl_data->buf_size))
+		err = -EFAULT;
+
+out_release:
+	dev_info_ratelimited(hba->dev,
+			     "spartan UFS_IOCTL_QUERY comm=%s op=%#x idn=%#x lun=%u ret=%d\n",
+			     current->comm, ioctl_data->opcode, ioctl_data->idn,
+			     lun, err);
+	kfree(ioctl_data);
+	kfree(desc);
+	return err;
+}
+
+static int ufshcd_spartan_ioctl(struct scsi_device *dev, unsigned int cmd,
+				void __user *buffer)
+{
+	struct ufs_hba *hba = shost_priv(dev->host);
+	int err;
+
+	if (cmd != SPARTAN_UFS_IOCTL_QUERY)
+		return -ENOIOCTLCMD;
+	if (!buffer)
+		return -EINVAL;
+	ufshcd_rpm_get_sync(hba);
+	err = ufshcd_spartan_query_ioctl(hba, ufshcd_scsi_to_upiu_lun(dev->lun),
+					 buffer);
+	ufshcd_rpm_put_sync(hba);
+	return err;
+}
+
 static const struct scsi_host_template ufshcd_driver_template = {
 	.module			= THIS_MODULE,
 	.name			= UFSHCD,
 	.proc_name		= UFSHCD,
 	.map_queues		= ufshcd_map_queues,
 	.queuecommand		= ufshcd_queuecommand,
+	.ioctl			= ufshcd_spartan_ioctl,
 	.mq_poll		= ufshcd_poll,
 	.slave_alloc		= ufshcd_slave_alloc,
 	.slave_configure	= ufshcd_slave_configure,
@@ -9178,7 +9358,7 @@ static int ufshcd_config_vreg_load(struct device *dev, struct ufs_vreg *vreg,
 {
 	int ret;
 
-	if (!vreg)
+	if (!vreg || !vreg->reg)
 		return 0;
 
 	/*
@@ -9208,7 +9388,7 @@ static inline int ufshcd_config_vreg_lpm(struct ufs_hba *hba,
 static inline int ufshcd_config_vreg_hpm(struct ufs_hba *hba,
 					 struct ufs_vreg *vreg)
 {
-	if (!vreg)
+	if (!vreg || !vreg->reg)
 		return 0;
 
 	return ufshcd_config_vreg_load(hba->dev, vreg, vreg->max_uA);
@@ -9217,7 +9397,7 @@ static inline int ufshcd_config_vreg_hpm(struct ufs_hba *hba,
 static int ufshcd_config_vreg(struct device *dev,
 		struct ufs_vreg *vreg, bool on)
 {
-	if (regulator_count_voltages(vreg->reg) <= 0)
+	if (!vreg || !vreg->reg || regulator_count_voltages(vreg->reg) <= 0)
 		return 0;
 
 	return ufshcd_config_vreg_load(dev, vreg, on ? vreg->max_uA : 0);
@@ -9227,7 +9407,7 @@ static int ufshcd_enable_vreg(struct device *dev, struct ufs_vreg *vreg)
 {
 	int ret = 0;
 
-	if (!vreg || vreg->enabled)
+	if (!vreg || !vreg->reg || vreg->enabled)
 		goto out;
 
 	ret = ufshcd_config_vreg(dev, vreg, true);
@@ -9247,7 +9427,7 @@ static int ufshcd_disable_vreg(struct device *dev, struct ufs_vreg *vreg)
 {
 	int ret = 0;
 
-	if (!vreg || !vreg->enabled || vreg->always_on)
+	if (!vreg || !vreg->reg || !vreg->enabled || vreg->always_on)
 		goto out;
 
 	ret = regulator_disable(vreg->reg);
@@ -9306,8 +9486,15 @@ int ufshcd_get_vreg(struct device *dev, struct ufs_vreg *vreg)
 	vreg->reg = devm_regulator_get(dev, vreg->name);
 	if (IS_ERR(vreg->reg)) {
 		ret = PTR_ERR(vreg->reg);
-		dev_err(dev, "%s: %s get failed, err=%d\n",
-				__func__, vreg->name, ret);
+		if (ret == -EPROBE_DEFER) {
+			dev_warn(dev, "spartan 6.6 stage1: %s regulator deferred, keeping ABL live rail\n",
+				 vreg->name);
+			vreg->reg = NULL;
+			ret = 0;
+		} else {
+			dev_err(dev, "%s: %s get failed, err=%d\n",
+					__func__, vreg->name, ret);
+		}
 	}
 out:
 	return ret;
@@ -9419,6 +9606,8 @@ static enum ufs_ref_clk_freq ufshcd_parse_ref_clk_property(struct ufs_hba *hba)
 	return ufs_get_bref_clk_from_hz(freq);
 }
 
+extern void spartan_cp(const char *msg);
+
 static int ufshcd_init_clocks(struct ufs_hba *hba)
 {
 	int ret = 0;
@@ -9436,6 +9625,12 @@ static int ufshcd_init_clocks(struct ufs_hba *hba)
 		clki->clk = devm_clk_get(dev, clki->name);
 		if (IS_ERR(clki->clk)) {
 			ret = PTR_ERR(clki->clk);
+			if (ret == -EPROBE_DEFER && !strcmp(clki->name, "ref_clk")) {
+				dev_warn(dev, "spartan 6.6 stage1: ref_clk deferred, keeping ABL live clock\n");
+				clki->clk = NULL;
+				ret = 0;
+				continue;
+			}
 			dev_err(dev, "%s: %s clk get failed, %d\n",
 					__func__, clki->name, ret);
 			goto out;
@@ -9512,6 +9707,7 @@ static int ufshcd_hba_init(struct ufs_hba *hba)
 	err = ufshcd_init_clocks(hba);
 	if (err)
 		goto out_disable_hba_vreg;
+	spartan_cp("CP2B: ufshcd_init_clocks OK!");
 
 	if (hba->dev_ref_clk_freq == REF_CLK_FREQ_INVAL)
 		hba->dev_ref_clk_freq = ufshcd_parse_ref_clk_property(hba);
@@ -9519,10 +9715,12 @@ static int ufshcd_hba_init(struct ufs_hba *hba)
 	err = ufshcd_setup_clocks(hba, true);
 	if (err)
 		goto out_disable_hba_vreg;
+	spartan_cp("CP2C: ufshcd_setup_clocks OK!");
 
 	err = ufshcd_init_vreg(hba);
 	if (err)
 		goto out_disable_clks;
+	spartan_cp("CP2D: ufshcd_init_vreg OK!");
 
 	err = ufshcd_setup_vreg(hba, true);
 	if (err)

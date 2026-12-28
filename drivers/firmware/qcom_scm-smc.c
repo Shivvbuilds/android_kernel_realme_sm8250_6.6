@@ -14,6 +14,16 @@
 
 #include "qcom_scm.h"
 
+struct qtee_shm {
+	phys_addr_t paddr;
+	void *vaddr;
+	size_t size;
+};
+extern bool qtee_shmbridge_is_enabled(void);
+extern int32_t qtee_shmbridge_allocate_shm(size_t size, struct qtee_shm *shm);
+extern void qtee_shmbridge_flush_shm_buf(struct qtee_shm *shm);
+extern void qtee_shmbridge_free_shm(struct qtee_shm *shm);
+
 /**
  * struct arm_smccc_args
  * @args:	The array of values used in registers in smc instruction
@@ -172,11 +182,20 @@ int __scm_smc_call(struct device *dev, const struct qcom_scm_desc *desc,
 		smc.args[i + SCM_SMC_FIRST_REG_IDX] = desc->args[i];
 
 	if (unlikely(arglen > SCM_SMC_N_REG_ARGS)) {
-		alloc_len = SCM_SMC_N_EXT_ARGS * sizeof(u64);
-		args_virt = kzalloc(PAGE_ALIGN(alloc_len), flag);
+		struct qtee_shm shm = {0};
+		bool use_shmbridge = !atomic && qtee_shmbridge_is_enabled();
 
-		if (!args_virt)
-			return -ENOMEM;
+		alloc_len = SCM_SMC_N_EXT_ARGS * sizeof(u64);
+		if (use_shmbridge) {
+			ret = qtee_shmbridge_allocate_shm(alloc_len, &shm);
+			if (ret)
+				return ret;
+			args_virt = shm.vaddr;
+		} else {
+			args_virt = kzalloc(PAGE_ALIGN(alloc_len), flag);
+			if (!args_virt)
+				return -ENOMEM;
+		}
 
 		if (qcom_smccc_convention == ARM_SMCCC_SMC_32) {
 			__le32 *args = args_virt;
@@ -192,24 +211,34 @@ int __scm_smc_call(struct device *dev, const struct qcom_scm_desc *desc,
 						      SCM_SMC_FIRST_EXT_IDX]);
 		}
 
-		args_phys = dma_map_single(dev, args_virt, alloc_len,
-					   DMA_TO_DEVICE);
-
-		if (dma_mapping_error(dev, args_phys)) {
-			kfree(args_virt);
-			return -ENOMEM;
+		if (use_shmbridge) {
+			qtee_shmbridge_flush_shm_buf(&shm);
+			smc.args[SCM_SMC_LAST_REG_IDX] = shm.paddr;
+		} else {
+			args_phys = dma_map_single(dev, args_virt, alloc_len,
+						   DMA_TO_DEVICE);
+			if (dma_mapping_error(dev, args_phys)) {
+				kfree(args_virt);
+				return -ENOMEM;
+			}
+			smc.args[SCM_SMC_LAST_REG_IDX] = args_phys;
 		}
 
-		smc.args[SCM_SMC_LAST_REG_IDX] = args_phys;
+		ret = __scm_smc_do(dev, &smc, &smc_res, atomic);
+
+		if (use_shmbridge) {
+			qtee_shmbridge_free_shm(&shm);
+		} else {
+			dma_unmap_single(dev, args_phys, alloc_len, DMA_TO_DEVICE);
+			kfree(args_virt);
+		}
+		goto out_done;
 	}
 
 	/* ret error check follows after args_virt cleanup*/
 	ret = __scm_smc_do(dev, &smc, &smc_res, atomic);
 
-	if (args_virt) {
-		dma_unmap_single(dev, args_phys, alloc_len, DMA_TO_DEVICE);
-		kfree(args_virt);
-	}
+out_done:
 
 	if (ret)
 		return ret;

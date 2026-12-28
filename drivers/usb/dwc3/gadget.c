@@ -2825,6 +2825,16 @@ static int dwc3_gadget_soft_connect(struct dwc3 *dwc)
 	if (ret)
 		return ret;
 
+	if (dwc->maximum_speed == USB_SPEED_HIGH ||
+	    dwc->maximum_speed == USB_SPEED_FULL) {
+		u32 guctl1 = dwc3_readl(dwc->regs, DWC3_GUCTL1);
+
+		if (!(guctl1 & DWC3_GUCTL1_DEV_FORCE_20_CLK_FOR_30_CLK)) {
+			guctl1 |= DWC3_GUCTL1_DEV_FORCE_20_CLK_FOR_30_CLK;
+			dwc3_writel(dwc->regs, DWC3_GUCTL1, guctl1);
+		}
+	}
+
 	dwc3_event_buffers_setup(dwc);
 	__dwc3_gadget_start(dwc);
 	return dwc3_gadget_run_stop(dwc, true);

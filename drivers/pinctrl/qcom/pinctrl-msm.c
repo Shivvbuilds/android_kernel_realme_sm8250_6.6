@@ -1501,6 +1501,8 @@ SIMPLE_DEV_PM_OPS(msm_pinctrl_dev_pm_ops, msm_pinctrl_suspend,
 
 EXPORT_SYMBOL(msm_pinctrl_dev_pm_ops);
 
+extern void spartan_cp(const char *msg);
+
 int msm_pinctrl_probe(struct platform_device *pdev,
 		      const struct msm_pinctrl_soc_data *soc_data)
 {
@@ -1523,12 +1525,31 @@ int msm_pinctrl_probe(struct platform_device *pdev,
 	raw_spin_lock_init(&pctrl->lock);
 
 	if (soc_data->tiles) {
-		for (i = 0; i < soc_data->ntiles; i++) {
-			res = platform_get_resource_byname(pdev, IORESOURCE_MEM,
-							   soc_data->tiles[i]);
-			pctrl->regs[i] = devm_ioremap_resource(&pdev->dev, res);
-			if (IS_ERR(pctrl->regs[i]))
-				return PTR_ERR(pctrl->regs[i]);
+		res = platform_get_resource_byname(pdev, IORESOURCE_MEM,
+						   soc_data->tiles[0]);
+		if (!res && soc_data->ntiles == 3 &&
+		    of_device_is_compatible(pdev->dev.of_node, "qcom,kona-pinctrl")) {
+			static const u32 kona_offs[3] = { 0x100000, 0x500000, 0x900000 };
+			void __iomem *base;
+
+			res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+			base = devm_ioremap_resource(&pdev->dev, res);
+			if (IS_ERR(base))
+				return PTR_ERR(base);
+			for (i = 0; i < 3; i++) {
+				pctrl->regs[i] = base + kona_offs[i];
+				pctrl->phys_base[i] = res->start + kona_offs[i];
+			}
+			dev_info(&pdev->dev, "spartan 6.6: mapped single-reg kona TLMM tiles\n");
+			spartan_cp("CP1: kona TLMM tiles mapped");
+		} else {
+			for (i = 0; i < soc_data->ntiles; i++) {
+				res = platform_get_resource_byname(pdev, IORESOURCE_MEM,
+								   soc_data->tiles[i]);
+				pctrl->regs[i] = devm_ioremap_resource(&pdev->dev, res);
+				if (IS_ERR(pctrl->regs[i]))
+					return PTR_ERR(pctrl->regs[i]);
+			}
 		}
 	} else {
 		pctrl->regs[0] = devm_platform_get_and_ioremap_resource(pdev, 0, &res);
@@ -1541,8 +1562,10 @@ int msm_pinctrl_probe(struct platform_device *pdev,
 	msm_pinctrl_setup_pm_reset(pctrl);
 
 	pctrl->irq = platform_get_irq(pdev, 0);
-	if (pctrl->irq < 0)
+	if (pctrl->irq < 0) {
+		spartan_cp("CP1E: pinctrl get_irq failed");
 		return pctrl->irq;
+	}
 
 	pctrl->desc.owner = THIS_MODULE;
 	pctrl->desc.pctlops = &msm_pinctrl_ops;
@@ -1559,11 +1582,14 @@ int msm_pinctrl_probe(struct platform_device *pdev,
 	}
 
 	ret = msm_gpio_init(pctrl);
-	if (ret)
+	if (ret) {
+		spartan_cp("CP1E: msm_gpio_init failed");
 		return ret;
+	}
 
 	platform_set_drvdata(pdev, pctrl);
 
+	spartan_cp("CP2: pinctrl probed OK!");
 	dev_dbg(&pdev->dev, "Probed Qualcomm pinctrl driver\n");
 
 	return 0;

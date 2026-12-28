@@ -7,6 +7,7 @@
 #include <linux/acpi.h>
 #include <linux/clk.h>
 #include <linux/crypto.h>
+#include <linux/hw_random.h>
 #include <linux/io.h>
 #include <linux/iopoll.h>
 #include <linux/kernel.h>
@@ -32,6 +33,7 @@ struct qcom_rng {
 	struct mutex lock;
 	void __iomem *base;
 	struct clk *clk;
+	struct hwrng hwrng;
 	unsigned int skip_init;
 };
 
@@ -157,6 +159,22 @@ static struct rng_alg qcom_rng_alg = {
 	}
 };
 
+static int qcom_rng_hwrng_read(struct hwrng *hwrng, void *buf, size_t max,
+			       bool wait)
+{
+	struct qcom_rng *rng = container_of(hwrng, struct qcom_rng, hwrng);
+	int ret;
+
+	ret = clk_prepare_enable(rng->clk);
+	if (ret)
+		return 0;
+	mutex_lock(&rng->lock);
+	ret = qcom_rng_read(rng, buf, max);
+	mutex_unlock(&rng->lock);
+	clk_disable_unprepare(rng->clk);
+	return ret ? 0 : (int)max;
+}
+
 static int qcom_rng_probe(struct platform_device *pdev)
 {
 	struct qcom_rng *rng;
@@ -174,6 +192,8 @@ static int qcom_rng_probe(struct platform_device *pdev)
 		return PTR_ERR(rng->base);
 
 	rng->clk = devm_clk_get_optional(&pdev->dev, "core");
+	if (!rng->clk)
+		rng->clk = devm_clk_get_optional(&pdev->dev, "iface_clk");
 	if (IS_ERR(rng->clk))
 		return PTR_ERR(rng->clk);
 
@@ -184,9 +204,18 @@ static int qcom_rng_probe(struct platform_device *pdev)
 	if (ret) {
 		dev_err(&pdev->dev, "Register crypto rng failed: %d\n", ret);
 		qcom_rng_dev = NULL;
+		return ret;
 	}
 
-	return ret;
+	rng->hwrng.name = "qcom-prng";
+	rng->hwrng.read = qcom_rng_hwrng_read;
+	rng->hwrng.quality = 512;
+	if (devm_hwrng_register(&pdev->dev, &rng->hwrng))
+		dev_warn(&pdev->dev, "Failed to register hwrng\n");
+	else
+		dev_info(&pdev->dev, "spartan 6.6: registered /dev/hw_random (qcom-prng)\n");
+
+	return 0;
 }
 
 static int qcom_rng_remove(struct platform_device *pdev)
@@ -207,6 +236,7 @@ MODULE_DEVICE_TABLE(acpi, qcom_rng_acpi_match);
 static const struct of_device_id __maybe_unused qcom_rng_of_match[] = {
 	{ .compatible = "qcom,prng", .data = (void *)0},
 	{ .compatible = "qcom,prng-ee", .data = (void *)1},
+	{ .compatible = "qcom,msm-rng", .data = (void *)1},
 	{}
 };
 MODULE_DEVICE_TABLE(of, qcom_rng_of_match);

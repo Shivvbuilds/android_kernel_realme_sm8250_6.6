@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/*
+ * Minimal Stage-1 Linux 6.6 GKI DTS for Realme GT Neo 3T (RMX3371 / spartan).
+ * Reuses upstream sm8250-mtp.dts, adds ABL match IDs, and restores the exact
+ * RMX3371 reserved-memory map + ramoops@b0000000 (pstore console).
+ */
+
+#include "sm8250-mtp.dts"
+
+/ {
+	model = "Realme GT Neo 3T (SM8250-AC / Linux 6.6 Stage-1)";
+	compatible = "realme,spartan", "qcom,kona", "qcom,sm8250-mtp", "qcom,sm8250";
+	qcom,msm-id = <356 0x20001>;
+	qcom,board-id = <0 0>;
+	oplus,project-id = <21732>;
+	oplus,dtsi_no = <21623 21733>;
+
+	reserved-memory {
+		kboot_uboot_logmem@9fe00000 {
+			reg = <0x0 0x9fe00000 0x0 0x200000>;
+			no-map;
+		};
+
+		cont_splash_region@9c000000 {
+			reg = <0x0 0x9c000000 0x0 0x2300000>;
+		};
+
+		dfps_data_region@9e300000 {
+			reg = <0x0 0x9e300000 0x0 0x100000>;
+			no-map;
+		};
+
+		ramoops@b0000000 {
+			compatible = "ramoops";
+			reg = <0x0 0xb0000000 0x0 0x400000>;
+			record-size = <0x40000>;
+			console-size = <0x40000>;
+			ftrace-size = <0x40000>;
+			pmsg-size = <0x200000>;
+			ecc-size = <0x0>;
+		};
+	};
+};
+
+/* Match RMX3371 TrustZone/PIL memory map (shifted +122 MiB vs upstream MTP). */
+&removed_mem {
+	reg = <0x0 0x80b00000 0x0 0xcd00000>;
+	no-map;
+};
+
+&camera_mem {
+	reg = <0x0 0x8dc00000 0x0 0x500000>;
+	no-map;
+};
+
+&wlan_mem {
+	reg = <0x0 0x8e100000 0x0 0x100000>;
+	no-map;
+};
+
+&ipa_fw_mem {
+	reg = <0x0 0x8e200000 0x0 0x10000>;
+	no-map;
+};
+
+&ipa_gsi_mem {
+	reg = <0x0 0x8e210000 0x0 0xa000>;
+	no-map;
+};
+
+&gpu_mem {
+	reg = <0x0 0x8e21a000 0x0 0x2000>;
+	no-map;
+};
+
+&npu_mem {
+	reg = <0x0 0x8e300000 0x0 0x500000>;
+	no-map;
+};
+
+&video_mem {
+	reg = <0x0 0x8e800000 0x0 0x500000>;
+	no-map;
+};
+
+&cvp_mem {
+	reg = <0x0 0x8ed00000 0x0 0x500000>;
+	no-map;
+};
+
+&cdsp_mem {
+	reg = <0x0 0x8f200000 0x0 0x1400000>;
+	no-map;
+};
+
+&slpi_mem {
+	reg = <0x0 0x90600000 0x0 0x1500000>;
+	no-map;
+};
+
+&adsp_mem {
+	reg = <0x0 0x91b00000 0x0 0x2500000>;
+	no-map;
+};
+
+&spss_mem {
+	reg = <0x0 0x94000000 0x0 0x100000>;
+	no-map;
+};
+
+&cdsp_secure_heap {
+	reg = <0x0 0x94100000 0x0 0x4600000>;
+	no-map;
+};

@@ -6,6 +6,25 @@
 #include <ufs/ufshcd.h>
 #include "ufshcd-crypto.h"
 
+struct spartan_qtee_shm {
+	phys_addr_t paddr;
+	void *vaddr;
+	size_t size;
+};
+extern int32_t qtee_shmbridge_allocate_shm(size_t size, struct spartan_qtee_shm *shm);
+extern void qtee_shmbridge_flush_shm_buf(struct spartan_qtee_shm *shm);
+extern void qtee_shmbridge_inv_shm_buf(struct spartan_qtee_shm *shm);
+extern void qtee_shmbridge_free_shm(struct spartan_qtee_shm *shm);
+extern int qcom_scm_config_set_ice_key_v2(u32 index, phys_addr_t paddr, size_t size,
+					  u32 cipher, unsigned int data_unit,
+					  unsigned int ce);
+extern int qcom_scm_clear_ice_key(u32 index, unsigned int ce);
+extern int qcom_scm_derive_raw_secret(phys_addr_t paddr_key, size_t size_key,
+				      phys_addr_t paddr_secret, size_t size_secret);
+
+#define SPARTAN_ICE_CIPHER_XTS_256	3
+#define SPARTAN_UFS_CE			10
+
 #undef CREATE_TRACE_POINTS
 #include <trace/hooks/ufshcd.h>
 
@@ -66,6 +85,28 @@ static int ufshcd_crypto_keyslot_program(struct blk_crypto_profile *profile,
 	union ufs_crypto_cfg_entry cfg = {};
 	int err;
 
+	if (key->crypto_cfg.key_type == BLK_CRYPTO_KEY_TYPE_HW_WRAPPED) {
+		struct spartan_qtee_shm shm = {};
+
+		err = qtee_shmbridge_allocate_shm(key->size, &shm);
+		if (err)
+			return err;
+		memcpy(shm.vaddr, key->raw, key->size);
+		qtee_shmbridge_flush_shm_buf(&shm);
+		ufshcd_hold(hba);
+		err = qcom_scm_config_set_ice_key_v2(slot, shm.paddr, key->size,
+						     SPARTAN_ICE_CIPHER_XTS_256,
+						     data_unit_mask,
+						     SPARTAN_UFS_CE);
+		ufshcd_release(hba);
+		qtee_shmbridge_inv_shm_buf(&shm);
+		qtee_shmbridge_free_shm(&shm);
+		dev_info(hba->dev,
+			 "spartan ICE wrapped key slot=%u size=%u du=%u ret=%d\n",
+			 slot, key->size, data_unit_mask, err);
+		return err;
+	}
+
 	BUILD_BUG_ON(UFS_CRYPTO_KEY_SIZE_INVALID != 0);
 	for (i = 0; i < hba->crypto_capabilities.num_crypto_cap; i++) {
 		if (ccap_array[i].algorithm_id == alg->ufs_alg &&
@@ -116,7 +157,49 @@ static int ufshcd_crypto_keyslot_evict(struct blk_crypto_profile *profile,
 	struct ufs_hba *hba =
 		container_of(profile, struct ufs_hba, crypto_profile);
 
+	if (key && key->crypto_cfg.key_type == BLK_CRYPTO_KEY_TYPE_HW_WRAPPED) {
+		int err;
+
+		ufshcd_hold(hba);
+		err = qcom_scm_clear_ice_key(slot, SPARTAN_UFS_CE);
+		ufshcd_release(hba);
+		return err;
+	}
 	return ufshcd_clear_keyslot(hba, slot);
+}
+
+static int ufshcd_crypto_derive_sw_secret(struct blk_crypto_profile *profile,
+					  const u8 *eph_key, size_t eph_key_size,
+					  u8 sw_secret[BLK_CRYPTO_SW_SECRET_SIZE])
+{
+	struct ufs_hba *hba =
+		container_of(profile, struct ufs_hba, crypto_profile);
+	struct spartan_qtee_shm shm_key = {}, shm_secret = {};
+	int err;
+
+	err = qtee_shmbridge_allocate_shm(eph_key_size, &shm_key);
+	if (err)
+		return err;
+	err = qtee_shmbridge_allocate_shm(BLK_CRYPTO_SW_SECRET_SIZE, &shm_secret);
+	if (err) {
+		qtee_shmbridge_free_shm(&shm_key);
+		return err;
+	}
+	memcpy(shm_key.vaddr, eph_key, eph_key_size);
+	qtee_shmbridge_flush_shm_buf(&shm_key);
+	memset(shm_secret.vaddr, 0, BLK_CRYPTO_SW_SECRET_SIZE);
+	qtee_shmbridge_flush_shm_buf(&shm_secret);
+	err = qcom_scm_derive_raw_secret(shm_key.paddr, eph_key_size,
+					 shm_secret.paddr,
+					 BLK_CRYPTO_SW_SECRET_SIZE);
+	qtee_shmbridge_inv_shm_buf(&shm_secret);
+	if (!err)
+		memcpy(sw_secret, shm_secret.vaddr, BLK_CRYPTO_SW_SECRET_SIZE);
+	qtee_shmbridge_free_shm(&shm_secret);
+	qtee_shmbridge_free_shm(&shm_key);
+	dev_info(hba->dev, "spartan ICE derive_sw_secret size=%zu ret=%d\n",
+		 eph_key_size, err);
+	return err;
 }
 
 bool ufshcd_crypto_enable(struct ufs_hba *hba)
@@ -142,6 +225,7 @@ bool ufshcd_crypto_enable(struct ufs_hba *hba)
 static const struct blk_crypto_ll_ops ufshcd_crypto_ops = {
 	.keyslot_program	= ufshcd_crypto_keyslot_program,
 	.keyslot_evict		= ufshcd_crypto_keyslot_evict,
+	.derive_sw_secret	= ufshcd_crypto_derive_sw_secret,
 };
 
 static enum blk_crypto_mode_num
@@ -206,7 +290,8 @@ int ufshcd_hba_init_crypto_capabilities(struct ufs_hba *hba)
 	hba->crypto_profile.ll_ops = ufshcd_crypto_ops;
 	/* UFS only supports 8 bytes for any DUN */
 	hba->crypto_profile.max_dun_bytes_supported = 8;
-	hba->crypto_profile.key_types_supported = BLK_CRYPTO_KEY_TYPE_STANDARD;
+	hba->crypto_profile.key_types_supported =
+		BLK_CRYPTO_KEY_TYPE_STANDARD | BLK_CRYPTO_KEY_TYPE_HW_WRAPPED;
 	hba->crypto_profile.dev = hba->dev;
 
 	/*

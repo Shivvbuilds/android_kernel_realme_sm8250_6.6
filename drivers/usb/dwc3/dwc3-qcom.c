@@ -119,14 +119,21 @@ static inline void dwc3_qcom_clrbits(void __iomem *base, u32 offset, u32 val)
 
 static void dwc3_qcom_vbus_override_enable(struct dwc3_qcom *qcom, bool enable)
 {
+	bool hs_only = of_device_is_compatible(qcom->dev->of_node,
+					       "qcom,dwc-usb3-msm");
+
 	if (enable) {
-		dwc3_qcom_setbits(qcom->qscratch_base, QSCRATCH_SS_PHY_CTRL,
-				  LANE0_PWR_PRESENT);
+		if (!hs_only)
+			dwc3_qcom_setbits(qcom->qscratch_base,
+					  QSCRATCH_SS_PHY_CTRL,
+					  LANE0_PWR_PRESENT);
 		dwc3_qcom_setbits(qcom->qscratch_base, QSCRATCH_HS_PHY_CTRL,
 				  UTMI_OTG_VBUS_VALID | SW_SESSVLD_SEL);
 	} else {
-		dwc3_qcom_clrbits(qcom->qscratch_base, QSCRATCH_SS_PHY_CTRL,
-				  LANE0_PWR_PRESENT);
+		if (!hs_only)
+			dwc3_qcom_clrbits(qcom->qscratch_base,
+					  QSCRATCH_SS_PHY_CTRL,
+					  LANE0_PWR_PRESENT);
 		dwc3_qcom_clrbits(qcom->qscratch_base, QSCRATCH_HS_PHY_CTRL,
 				  UTMI_OTG_VBUS_VALID | SW_SESSVLD_SEL);
 	}
@@ -248,8 +255,11 @@ static int dwc3_qcom_interconnect_init(struct dwc3_qcom *qcom)
 	struct device *dev = qcom->dev;
 	int ret;
 
-	if (has_acpi_companion(dev))
+	if (has_acpi_companion(dev) ||
+	    of_device_is_compatible(dev->of_node, "qcom,dwc-usb3-msm")) {
+		dev_warn(dev, "spartan 6.6 stage1: skipping dwc3 interconnect setup\n");
 		return 0;
+	}
 
 	qcom->icc_path_ddr = of_icc_get(dev, "usb-ddr");
 	if (IS_ERR(qcom->icc_path_ddr)) {
@@ -843,18 +853,22 @@ static int dwc3_qcom_probe(struct platform_device *pdev)
 				     "failed to get resets\n");
 	}
 
-	ret = reset_control_assert(qcom->resets);
-	if (ret) {
-		dev_err(&pdev->dev, "failed to assert resets, err=%d\n", ret);
-		return ret;
-	}
+	if (!of_device_is_compatible(np, "qcom,dwc-usb3-msm")) {
+		ret = reset_control_assert(qcom->resets);
+		if (ret) {
+			dev_err(&pdev->dev, "failed to assert resets, err=%d\n", ret);
+			return ret;
+		}
 
-	usleep_range(10, 1000);
+		usleep_range(10, 1000);
 
-	ret = reset_control_deassert(qcom->resets);
-	if (ret) {
-		dev_err(&pdev->dev, "failed to deassert resets, err=%d\n", ret);
-		return ret;
+		ret = reset_control_deassert(qcom->resets);
+		if (ret) {
+			dev_err(&pdev->dev, "failed to deassert resets, err=%d\n", ret);
+			return ret;
+		}
+	} else {
+		dev_warn(dev, "spartan 6.6 stage1: skipping dwc3 reset for qcom,dwc-usb3-msm\n");
 	}
 
 	ret = dwc3_qcom_clk_init(qcom, of_clk_get_parent_count(np));
@@ -865,18 +879,23 @@ static int dwc3_qcom_probe(struct platform_device *pdev)
 
 	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 
-	if (np) {
+	if (np && !of_device_is_compatible(np, "qcom,dwc-usb3-msm")) {
 		parent_res = res;
 	} else {
 		memcpy(&local_res, res, sizeof(struct resource));
 		parent_res = &local_res;
 
-		parent_res->start = res->start +
-			qcom->acpi_pdata->qscratch_base_offset;
-		parent_res->end = parent_res->start +
-			qcom->acpi_pdata->qscratch_base_size;
+		parent_res->start = res->start + SDM845_QSCRATCH_BASE_OFFSET;
+		parent_res->end = parent_res->start + SDM845_QSCRATCH_SIZE - 1;
 
-		if (qcom->acpi_pdata->is_urs) {
+		if (qcom->acpi_pdata) {
+			parent_res->start = res->start +
+				qcom->acpi_pdata->qscratch_base_offset;
+			parent_res->end = parent_res->start +
+				qcom->acpi_pdata->qscratch_base_size;
+		}
+
+		if (qcom->acpi_pdata && qcom->acpi_pdata->is_urs) {
 			qcom->urs_usb = dwc3_qcom_create_urs_usb_platdev(dev);
 			if (IS_ERR_OR_NULL(qcom->urs_usb)) {
 				dev_err(dev, "failed to create URS USB platdev\n");
@@ -906,7 +925,8 @@ static int dwc3_qcom_probe(struct platform_device *pdev)
 	 * operates without SSPHY and only HS/FS/LS modes are supported.
 	 */
 	ignore_pipe_clk = device_property_read_bool(dev,
-				"qcom,select-utmi-as-pipe-clk");
+				"qcom,select-utmi-as-pipe-clk") ||
+			  of_device_is_compatible(np, "qcom,dwc-usb3-msm");
 	if (ignore_pipe_clk)
 		dwc3_qcom_select_utmi_clk(qcom);
 
@@ -925,15 +945,19 @@ static int dwc3_qcom_probe(struct platform_device *pdev)
 		goto depopulate;
 
 	qcom->mode = usb_get_dr_mode(&qcom->dwc3->dev);
+	if (of_device_is_compatible(np, "qcom,dwc-usb3-msm"))
+		qcom->mode = USB_DR_MODE_PERIPHERAL;
 
 	/* enable vbus override for device mode */
 	if (qcom->mode != USB_DR_MODE_HOST)
 		dwc3_qcom_vbus_override_enable(qcom, true);
 
 	/* register extcon to override sw_vbus on Vbus change later */
-	ret = dwc3_qcom_register_extcon(qcom);
-	if (ret)
-		goto interconnect_exit;
+	if (!of_device_is_compatible(np, "qcom,dwc-usb3-msm")) {
+		ret = dwc3_qcom_register_extcon(qcom);
+		if (ret)
+			goto interconnect_exit;
+	}
 
 	wakeup_source = of_property_read_bool(dev->of_node, "wakeup-source");
 	device_init_wakeup(&pdev->dev, wakeup_source);
@@ -943,6 +967,67 @@ static int dwc3_qcom_probe(struct platform_device *pdev)
 	pm_runtime_set_active(dev);
 	pm_runtime_enable(dev);
 	pm_runtime_forbid(dev);
+
+	if (of_device_is_compatible(np, "qcom,dwc-usb3-msm")) {
+		/*
+		 * Stage-1 bringup runs before arm-smmu attaches qcom,qsmmu-v500.
+		 * Ensure USB stream ID 0x0000 has a bypass mapping in apps-smmu
+		 * without disturbing sCR0 or existing boot SMR entries.
+		 */
+		void __iomem *smmu = ioremap(0x15000000, 0x100000);
+
+		if (smmu) {
+			u32 idr0 = readl(smmu + 0x20);
+			u32 idr1 = readl(smmu + 0x24);
+			u32 num_smrg = idr0 & 0xff;
+			u32 num_cb = idr1 & 0xff;
+			u32 pgshift = (idr1 & BIT(31)) ? 16 : 12;
+			u32 numpage = 1U << (((idr1 >> 28) & 0x7) + 1);
+			u32 cb_base = numpage << pgshift;
+			int si, slot = -1;
+			u32 s2cr_val, s2cr_rb;
+
+			if (num_smrg > 128)
+				num_smrg = 128;
+			for (si = 0; si < num_smrg; si++) {
+				u32 smr = readl(smmu + 0x800 + si * 4);
+
+				if ((smr & BIT(31)) &&
+				    (smr & 0x7fffU) == 0x0000U) {
+					slot = -2; /* already mapped */
+					break;
+				}
+				if (!(smr & BIT(31)) && slot < 0)
+					slot = si;
+			}
+			if (slot >= 0) {
+				s2cr_val = (1U << 16) | 0xffU;
+				writel(s2cr_val, smmu + 0xc00 + slot * 4);
+				s2cr_rb = readl(smmu + 0xc00 + slot * 4);
+				if (((s2cr_rb >> 16) & 0x3) != 1 && num_cb >= 8) {
+					/* Qualcomm S2CR bypass quirk: emulate bypass via unused CB. */
+					u32 cb = num_cb - 4;
+					u32 cb_off = cb_base + (cb << pgshift);
+
+					writel(0, smmu + cb_off + 0x0);
+					writel(1U << 16, smmu + 0x1000 + cb * 4);
+					wmb();
+					s2cr_val = cb;
+					writel(s2cr_val, smmu + 0xc00 + slot * 4);
+					s2cr_rb = readl(smmu + 0xc00 + slot * 4);
+				}
+				wmb();
+				writel(BIT(31) | 0x0000U, smmu + 0x800 + slot * 4);
+				wmb();
+				dev_info(dev,
+					 "apps-smmu: USB SID 0x0000 bypass slot=%d S2CR=0x%x\n",
+					 slot, s2cr_rb);
+			} else if (slot == -1) {
+				dev_err(dev, "apps-smmu: no free SMR slot for USB\n");
+			}
+			iounmap(smmu);
+		}
+	}
 
 	return 0;
 
@@ -1049,6 +1134,7 @@ static const struct dev_pm_ops dwc3_qcom_dev_pm_ops = {
 
 static const struct of_device_id dwc3_qcom_of_match[] = {
 	{ .compatible = "qcom,dwc3" },
+	{ .compatible = "qcom,dwc-usb3-msm" },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, dwc3_qcom_of_match);

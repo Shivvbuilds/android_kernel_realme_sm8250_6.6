@@ -749,6 +749,21 @@ int efi_partition(struct parsed_partitions *state)
 		label_max = min(ARRAY_SIZE(info->volname) - 1,
 				ARRAY_SIZE(ptes[i].partition_name));
 		utf16_le_to_7bit(ptes[i].partition_name, label_max, info->volname);
+		if (!strncmp(info->volname, "oppo", 4)) {
+			static const char *const suffixes[] = {
+				"dycnvbk", "stanvbk",
+				"reserve1", "reserve2", "reserve3", "reserve4", "reserve5",
+			};
+			size_t j;
+
+			for (j = 0; j < ARRAY_SIZE(suffixes); j++) {
+				if (!strcmp(info->volname + 4, suffixes[j])) {
+					scnprintf(info->volname, sizeof(info->volname),
+						  "oplus%s", suffixes[j]);
+					break;
+				}
+			}
+		}
 		state->parts[i + 1].has_info = true;
 	}
 	kfree(ptes);

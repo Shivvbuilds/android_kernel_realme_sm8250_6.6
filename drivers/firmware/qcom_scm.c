@@ -1423,6 +1423,7 @@ static int qcom_scm_probe(struct platform_device *pdev)
 		return -ENOMEM;
 
 	scm->dev = &pdev->dev;
+	dma_set_mask_and_coherent(&pdev->dev, DMA_BIT_MASK(64));
 	platform_set_drvdata(pdev, scm);
 	ret = qcom_scm_find_dload_address(&pdev->dev, &scm->dload_mode_addr);
 	if (ret < 0)
@@ -1516,6 +1517,160 @@ static struct platform_driver qcom_scm_driver = {
 	.probe = qcom_scm_probe,
 	.shutdown = qcom_scm_shutdown,
 };
+
+/* Spartan 6.6: QSEECOM + QTEE shmbridge SCM helpers for RMX3371 */
+struct qseecom_scm_desc_compat {
+	u32 arginfo;
+	u64 args[10];
+	u64 ret[3];
+};
+
+int qcom_scm_qseecom_call(u32 cmd_id, struct qseecom_scm_desc_compat *desc,
+			  bool retry)
+{
+	struct qcom_scm_desc _desc = {
+		.svc = (cmd_id & 0xff00) >> 8,
+		.cmd = (cmd_id & 0xff),
+		.owner = (cmd_id & 0x3f000000) >> 24,
+		.arginfo = desc->arginfo,
+	};
+	struct qcom_scm_res res = { };
+	int ret, i;
+
+	if (!__scm)
+		return -ENODEV;
+	for (i = 0; i < 10; i++)
+		_desc.args[i] = desc->args[i];
+	ret = qcom_scm_call(__scm->dev, &_desc, &res);
+	desc->ret[0] = res.result[0];
+	desc->ret[1] = res.result[1];
+	desc->ret[2] = res.result[2];
+	return ret;
+}
+EXPORT_SYMBOL(qcom_scm_qseecom_call);
+
+int qcom_scm_enable_shm_bridge(void)
+{
+	struct qcom_scm_desc desc = {
+		.svc = QCOM_SCM_SVC_MP,
+		.cmd = 0x1c,
+		.owner = ARM_SMCCC_OWNER_SIP,
+	};
+	struct qcom_scm_res res = { };
+	int ret;
+
+	if (!__scm)
+		return -ENODEV;
+	ret = qcom_scm_call(__scm->dev, &desc, &res);
+	return ret ? : res.result[0];
+}
+EXPORT_SYMBOL(qcom_scm_enable_shm_bridge);
+
+int qcom_scm_delete_shm_bridge(u64 handle)
+{
+	struct qcom_scm_desc desc = {
+		.svc = QCOM_SCM_SVC_MP,
+		.cmd = 0x1d,
+		.owner = ARM_SMCCC_OWNER_SIP,
+		.args[0] = handle,
+		.arginfo = QCOM_SCM_ARGS(1, QCOM_SCM_VAL),
+	};
+
+	if (!__scm)
+		return -ENODEV;
+	return qcom_scm_call(__scm->dev, &desc, NULL);
+}
+EXPORT_SYMBOL(qcom_scm_delete_shm_bridge);
+
+int qcom_scm_create_shm_bridge(u64 pfn_and_ns_perm_flags,
+			       u64 ipfn_and_s_perm_flags,
+			       u64 size_and_flags, u64 ns_vmids, u64 *handle)
+{
+	struct qcom_scm_desc desc = {
+		.svc = QCOM_SCM_SVC_MP,
+		.cmd = 0x1e,
+		.owner = ARM_SMCCC_OWNER_SIP,
+		.args[0] = pfn_and_ns_perm_flags,
+		.args[1] = ipfn_and_s_perm_flags,
+		.args[2] = size_and_flags,
+		.args[3] = ns_vmids,
+		.arginfo = QCOM_SCM_ARGS(4, QCOM_SCM_VAL, QCOM_SCM_VAL,
+					 QCOM_SCM_VAL, QCOM_SCM_VAL),
+	};
+	struct qcom_scm_res res = { };
+	int ret;
+
+	if (!__scm)
+		return -ENODEV;
+	ret = qcom_scm_call(__scm->dev, &desc, &res);
+	if (handle)
+		*handle = res.result[1];
+	return ret ? : res.result[0];
+}
+EXPORT_SYMBOL(qcom_scm_create_shm_bridge);
+
+int qcom_scm_config_set_ice_key_v2(u32 index, phys_addr_t paddr, size_t size,
+				   u32 cipher, unsigned int data_unit,
+				   unsigned int ce)
+{
+	struct qcom_scm_desc desc = {
+		.svc = QCOM_SCM_SVC_ES,
+		.cmd = 0x05,
+		.owner = ARM_SMCCC_OWNER_SIP,
+		.args[0] = index,
+		.args[1] = paddr,
+		.args[2] = size,
+		.args[3] = cipher,
+		.args[4] = data_unit,
+		.args[5] = ce,
+		.arginfo = QCOM_SCM_ARGS(6, QCOM_SCM_VAL, QCOM_SCM_RW,
+					 QCOM_SCM_VAL, QCOM_SCM_VAL,
+					 QCOM_SCM_VAL, QCOM_SCM_VAL),
+	};
+
+	if (!__scm)
+		return -ENODEV;
+	return qcom_scm_call(__scm->dev, &desc, NULL);
+}
+EXPORT_SYMBOL(qcom_scm_config_set_ice_key_v2);
+
+int qcom_scm_clear_ice_key(u32 index, unsigned int ce)
+{
+	struct qcom_scm_desc desc = {
+		.svc = QCOM_SCM_SVC_ES,
+		.cmd = 0x06,
+		.owner = ARM_SMCCC_OWNER_SIP,
+		.args[0] = index,
+		.args[1] = ce,
+		.arginfo = QCOM_SCM_ARGS(2),
+	};
+
+	if (!__scm)
+		return -ENODEV;
+	return qcom_scm_call(__scm->dev, &desc, NULL);
+}
+EXPORT_SYMBOL(qcom_scm_clear_ice_key);
+
+int qcom_scm_derive_raw_secret(phys_addr_t paddr_key, size_t size_key,
+			       phys_addr_t paddr_secret, size_t size_secret)
+{
+	struct qcom_scm_desc desc = {
+		.svc = QCOM_SCM_SVC_ES,
+		.cmd = 0x07,
+		.owner = ARM_SMCCC_OWNER_SIP,
+		.args[0] = paddr_key,
+		.args[1] = size_key,
+		.args[2] = paddr_secret,
+		.args[3] = size_secret,
+		.arginfo = QCOM_SCM_ARGS(4, QCOM_SCM_RW, QCOM_SCM_VAL,
+					 QCOM_SCM_RW, QCOM_SCM_VAL),
+	};
+
+	if (!__scm)
+		return -ENODEV;
+	return qcom_scm_call(__scm->dev, &desc, NULL);
+}
+EXPORT_SYMBOL(qcom_scm_derive_raw_secret);
 
 static int __init qcom_scm_init(void)
 {

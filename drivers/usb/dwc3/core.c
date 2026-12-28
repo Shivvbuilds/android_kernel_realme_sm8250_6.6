@@ -97,6 +97,11 @@ static int dwc3_get_dr_mode(struct dwc3 *dwc)
 			mode = USB_DR_MODE_PERIPHERAL;
 	}
 
+	if (mode == USB_DR_MODE_OTG && dev->parent && dev->parent->of_node &&
+	    of_device_is_compatible(dev->parent->of_node, "qcom,dwc-usb3-msm")) {
+		mode = USB_DR_MODE_PERIPHERAL;
+	}
+
 	if (mode != dwc->dr_mode) {
 		dev_warn(dev,
 			 "Configuration mismatch. dr_mode forced to %s\n",
@@ -1446,7 +1451,9 @@ static int dwc3_core_get_phy(struct dwc3 *dwc)
 
 	if (IS_ERR(dwc->usb2_phy)) {
 		ret = PTR_ERR(dwc->usb2_phy);
-		if (ret == -ENXIO || ret == -ENODEV)
+		if (ret == -ENXIO || ret == -ENODEV ||
+		    (ret == -EPROBE_DEFER && dev->parent && dev->parent->of_node &&
+		     of_device_is_compatible(dev->parent->of_node, "qcom,dwc-usb3-msm")))
 			dwc->usb2_phy = NULL;
 		else
 			return dev_err_probe(dev, ret, "no usb2 phy configured\n");
@@ -1454,7 +1461,9 @@ static int dwc3_core_get_phy(struct dwc3 *dwc)
 
 	if (IS_ERR(dwc->usb3_phy)) {
 		ret = PTR_ERR(dwc->usb3_phy);
-		if (ret == -ENXIO || ret == -ENODEV)
+		if (ret == -ENXIO || ret == -ENODEV ||
+		    (ret == -EPROBE_DEFER && dev->parent && dev->parent->of_node &&
+		     of_device_is_compatible(dev->parent->of_node, "qcom,dwc-usb3-msm")))
 			dwc->usb3_phy = NULL;
 		else
 			return dev_err_probe(dev, ret, "no usb3 phy configured\n");
@@ -1589,6 +1598,23 @@ static void dwc3_get_properties(struct dwc3 *dwc)
 	dwc->max_ssp_rate = usb_get_maximum_ssp_rate(dev);
 	dwc->dr_mode = usb_get_dr_mode(dev);
 	dwc->hsphy_mode = of_usb_get_phy_mode(dev->of_node);
+
+	if (dev->parent && dev->parent->of_node &&
+	    of_device_is_compatible(dev->parent->of_node, "qcom,dwc-usb3-msm")) {
+		dev_info(dev, "spartan 6.6 stage1: forcing HS-only + safe PHY quirks\n");
+		dwc->maximum_speed = USB_SPEED_HIGH;
+		dwc->max_ssp_rate = USB_SSP_GEN_UNKNOWN;
+		dwc->dis_u2_susphy_quirk = true;
+		dwc->dis_u3_susphy_quirk = true;
+		dwc->dis_enblslpm_quirk = true;
+		dwc->dis_rxdet_inp3_quirk = true;
+		dwc->dis_u1_entry_quirk = true;
+		dwc->dis_u2_entry_quirk = true;
+		dwc->usb2_gadget_lpm_disable = true;
+		dwc->dis_tx_ipgap_linecheck_quirk = true;
+		dwc->parkmode_disable_ss_quirk = true;
+		dwc->parkmode_disable_hs_quirk = true;
+	}
 
 	dwc->sysdev_is_parent = device_property_read_bool(dev,
 				"linux,sysdev_is_parent");
@@ -2045,7 +2071,13 @@ static int dwc3_probe(struct platform_device *pdev)
 
 	if (!dev_is_pci(dwc->sysdev) &&
 	    DWC3_GHWPARAMS0_AWIDTH(dwc->hwparams.hwparams0) == 64) {
-		ret = dma_set_mask_and_coherent(dwc->sysdev, DMA_BIT_MASK(64));
+		u64 mask = DMA_BIT_MASK(64);
+
+		if (dev->parent && dev->parent->of_node &&
+		    of_device_is_compatible(dev->parent->of_node,
+					    "qcom,dwc-usb3-msm"))
+			mask = DMA_BIT_MASK(32);
+		ret = dma_set_mask_and_coherent(dwc->sysdev, mask);
 		if (ret)
 			goto err_disable_clks;
 	}
@@ -2060,6 +2092,21 @@ static int dwc3_probe(struct platform_device *pdev)
 	pm_runtime_enable(dev);
 
 	pm_runtime_forbid(dev);
+
+	if (dev->parent && dev->parent->of_node &&
+	    of_device_is_compatible(dev->parent->of_node, "qcom,dwc-usb3-msm")) {
+		dwc->dis_u2_susphy_quirk = true;
+		dwc->dis_u3_susphy_quirk = true;
+		dwc->dis_enblslpm_quirk = true;
+		dwc->dis_rxdet_inp3_quirk = true;
+		dwc->dis_u1_entry_quirk = true;
+		dwc->dis_u2_entry_quirk = true;
+		dwc->usb2_gadget_lpm_disable = true;
+		dwc->dis_tx_ipgap_linecheck_quirk = true;
+		dwc->parkmode_disable_ss_quirk = true;
+		dwc->parkmode_disable_hs_quirk = true;
+		dwc->maximum_speed = USB_SPEED_HIGH;
+	}
 
 	ret = dwc3_alloc_event_buffers(dwc, DWC3_EVENT_BUFFERS_SIZE);
 	if (ret) {

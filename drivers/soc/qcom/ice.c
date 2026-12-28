@@ -246,6 +246,8 @@ static struct qcom_ice *qcom_ice_create(struct device *dev,
 	 */
 	engine->core_clk = devm_clk_get_optional_enabled(dev, "ice_core_clk");
 	if (!engine->core_clk)
+		engine->core_clk = devm_clk_get_optional_enabled(dev, "core_clk_ice");
+	if (!engine->core_clk)
 		engine->core_clk = devm_clk_get_optional_enabled(dev, "ice");
 	if (!engine->core_clk)
 		engine->core_clk = devm_clk_get_optional_enabled(dev, "core");
@@ -296,6 +298,8 @@ struct qcom_ice *of_qcom_ice_get(struct device *dev)
 	 * range called 'ice' it provides.
 	 */
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "ice");
+	if (!res)
+		res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "ufs_ice");
 	if (res) {
 		base = devm_ioremap_resource(&pdev->dev, res);
 		if (IS_ERR(base))

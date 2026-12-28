@@ -447,6 +447,11 @@ static int ufs_qcom_power_up_sequence(struct ufs_hba *hba)
 	struct phy *phy = host->generic_phy;
 	int ret;
 
+	if (!phy) {
+		dev_warn(hba->dev, "spartan 6.6 stage1: no PHY driver, keeping ABL live UFS link\n");
+		return 0;
+	}
+
 	/* Reset UFS Host Controller and PHY */
 	ret = ufs_qcom_host_reset(hba);
 	if (ret)
@@ -828,16 +833,20 @@ static int ufs_qcom_icc_set_bw(struct ufs_qcom_host *host, u32 mem_bw, u32 cfg_b
 	struct device *dev = host->hba->dev;
 	int ret;
 
-	ret = icc_set_bw(host->icc_ddr, 0, mem_bw);
-	if (ret < 0) {
-		dev_err(dev, "failed to set bandwidth request: %d\n", ret);
-		return ret;
+	if (host->icc_ddr) {
+		ret = icc_set_bw(host->icc_ddr, 0, mem_bw);
+		if (ret < 0) {
+			dev_err(dev, "failed to set bandwidth request: %d\n", ret);
+			return ret;
+		}
 	}
 
-	ret = icc_set_bw(host->icc_cpu, 0, cfg_bw);
-	if (ret < 0) {
-		dev_err(dev, "failed to set bandwidth request: %d\n", ret);
-		return ret;
+	if (host->icc_cpu) {
+		ret = icc_set_bw(host->icc_cpu, 0, cfg_bw);
+		if (ret < 0) {
+			dev_err(dev, "failed to set bandwidth request: %d\n", ret);
+			return ret;
+		}
 	}
 
 	return 0;
@@ -1148,14 +1157,18 @@ static int ufs_qcom_icc_init(struct ufs_qcom_host *host)
 	int ret;
 
 	host->icc_ddr = devm_of_icc_get(dev, "ufs-ddr");
-	if (IS_ERR(host->icc_ddr))
-		return dev_err_probe(dev, PTR_ERR(host->icc_ddr),
-				    "failed to acquire interconnect path\n");
+	if (IS_ERR(host->icc_ddr)) {
+		dev_warn(dev, "spartan 6.6 stage1: ignoring missing ufs-ddr icc (%ld)\n",
+			 PTR_ERR(host->icc_ddr));
+		host->icc_ddr = NULL;
+	}
 
 	host->icc_cpu = devm_of_icc_get(dev, "cpu-ufs");
-	if (IS_ERR(host->icc_cpu))
-		return dev_err_probe(dev, PTR_ERR(host->icc_cpu),
-				    "failed to acquire interconnect path\n");
+	if (IS_ERR(host->icc_cpu)) {
+		dev_warn(dev, "spartan 6.6 stage1: ignoring missing cpu-ufs icc (%ld)\n",
+			 PTR_ERR(host->icc_cpu));
+		host->icc_cpu = NULL;
+	}
 
 	/*
 	 * Set Maximum bandwidth vote before initializing the UFS controller and
@@ -1180,6 +1193,8 @@ static int ufs_qcom_icc_init(struct ufs_qcom_host *host)
  * Return: -EPROBE_DEFER if binding fails, returns negative error
  * on phy power up failure and returns zero on success.
  */
+extern void spartan_cp(const char *msg);
+
 static int ufs_qcom_init(struct ufs_hba *hba)
 {
 	int err;
@@ -1198,6 +1213,7 @@ static int ufs_qcom_init(struct ufs_hba *hba)
 	/* Make a two way bind between the qcom host and the hba */
 	host->hba = hba;
 	ufshcd_set_variant(hba, host);
+	spartan_cp("CP3: ufs_qcom_init enter");
 
 	/* Setup the optional reset control of HCI */
 	host->core_reset = devm_reset_control_get_optional(hba->dev, "rst");
@@ -1219,8 +1235,9 @@ static int ufs_qcom_init(struct ufs_hba *hba)
 	if (!has_acpi_companion(dev)) {
 		host->generic_phy = devm_phy_get(dev, "ufsphy");
 		if (IS_ERR(host->generic_phy)) {
-			err = dev_err_probe(dev, PTR_ERR(host->generic_phy), "Failed to get PHY\n");
-			goto out_variant_clear;
+			dev_warn(dev, "spartan 6.6 stage1: ufsphy unavailable (%ld), keeping ABL live PHY\n",
+				 PTR_ERR(host->generic_phy));
+			host->generic_phy = NULL;
 		}
 	}
 
@@ -1266,15 +1283,22 @@ static int ufs_qcom_init(struct ufs_hba *hba)
 	}
 
 	err = ufs_qcom_init_lane_clks(host);
-	if (err)
+	if (err) {
+		spartan_cp("CP3E: ufs lane_clks failed");
 		goto out_variant_clear;
+	}
 
 	ufs_qcom_set_caps(hba);
 	ufs_qcom_advertise_quirks(hba);
 
+	spartan_cp("CP4: ufs_qcom_ice_init enter");
 	err = ufs_qcom_ice_init(host);
-	if (err)
+	if (err) {
+		spartan_cp("CP4E: ufs_qcom_ice_init failed");
 		goto out_variant_clear;
+	}
+
+	spartan_cp("CP5: ufs_qcom_init DONE OK!");
 
 	ufs_qcom_setup_clocks(hba, true, POST_CHANGE);
 

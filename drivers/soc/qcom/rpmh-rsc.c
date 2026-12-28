@@ -1146,7 +1146,24 @@ static int rpmh_rsc_probe(struct platform_device *pdev)
 	dev_set_drvdata(&pdev->dev, drv);
 	drv->dev = &pdev->dev;
 
-	return devm_of_platform_populate(&pdev->dev);
+	{
+		struct device_node *sub, *grand;
+		int err;
+
+		err = devm_of_platform_populate(&pdev->dev);
+		if (err)
+			return err;
+		/* Downstream 5.15 DTB nests clock-controller under drv@2. */
+		for_each_child_of_node(dn, sub) {
+			if (!of_node_name_eq(sub, "drv"))
+				continue;
+			for_each_child_of_node(sub, grand) {
+				if (of_device_is_compatible(grand, "qcom,sm8250-rpmh-clk"))
+					of_platform_device_create(grand, NULL, &pdev->dev);
+			}
+		}
+		return 0;
+	}
 }
 
 static const struct of_device_id rpmh_drv_match[] = {
