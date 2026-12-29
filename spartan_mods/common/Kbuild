@@ -9,3 +9,4 @@ obj-m += sm8250_reboot_mode.o
 obj-m += oplus_mdmrst.o
 obj-m += spartan_stage2_stubs.o
 obj-m += rpmh_regulator_kona.o
+obj-m += spartan_snd_stub.o
