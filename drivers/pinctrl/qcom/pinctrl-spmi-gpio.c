@@ -26,6 +26,7 @@
 #include "../pinctrl-utils.h"
 
 #define PMIC_GPIO_ADDRESS_RANGE			0x100
+#define PMIC_GPIO_GENERIC_MATCH_DATA		((void *)-1UL)
 
 /* type and subtype registers base address offsets */
 #define PMIC_GPIO_REG_TYPE			0x4
@@ -1061,7 +1062,8 @@ static int pmic_gpio_probe(struct platform_device *pdev)
 	struct gpio_irq_chip *girq;
 	const struct spmi_device *parent_spmi_dev;
 	int ret, npins, i;
-	u32 reg;
+	const void *match_data;
+	u32 reg, reg_size;
 
 	ret = of_property_read_u32(dev->of_node, "reg", &reg);
 	if (ret < 0) {
@@ -1069,7 +1071,19 @@ static int pmic_gpio_probe(struct platform_device *pdev)
 		return ret;
 	}
 
-	npins = (uintptr_t) device_get_match_data(&pdev->dev);
+	match_data = device_get_match_data(&pdev->dev);
+	if (match_data == PMIC_GPIO_GENERIC_MATCH_DATA) {
+		ret = of_property_read_u32_index(dev->of_node, "reg", 1, &reg_size);
+		if (ret || !reg_size || reg_size % PMIC_GPIO_ADDRESS_RANGE) {
+			dev_err(dev, "invalid generic GPIO reg window\n");
+			return ret ? ret : -EINVAL;
+		}
+		npins = reg_size / PMIC_GPIO_ADDRESS_RANGE;
+		if (npins <= 0 || npins > (int)ARRAY_SIZE(pmic_gpio_groups))
+			return -EINVAL;
+	} else {
+		npins = (uintptr_t)match_data;
+	}
 
 	state = devm_kzalloc(dev, sizeof(*state), GFP_KERNEL);
 	if (!state)
@@ -1255,6 +1269,7 @@ static const struct of_device_id pmic_gpio_of_match[] = {
 	{ .compatible = "qcom,pmx55-gpio", .data = (void *) 11 },
 	{ .compatible = "qcom,pmx65-gpio", .data = (void *) 16 },
 	{ .compatible = "qcom,pmx75-gpio", .data = (void *) 16 },
+	{ .compatible = "qcom,spmi-gpio", .data = PMIC_GPIO_GENERIC_MATCH_DATA },
 	{ },
 };
 

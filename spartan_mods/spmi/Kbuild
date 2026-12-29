@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Stage-3 SPMI power-on key driver (qcom,qpnp-power-on) for SM8250 spartan (6.6).
+
+ccflags-y += -I$(src)/include -DCONFIG_INPUT_QPNP_POWER_ON_MODULE=1
+
+obj-m += qpnp_power_on.o
+qpnp_power_on-y := qpnp-power-on.o

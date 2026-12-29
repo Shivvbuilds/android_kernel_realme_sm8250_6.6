@@ -645,6 +645,10 @@ static void adsp_unassign_memory_region(struct qcom_adsp *adsp)
 		dev_err(adsp->dev, "unassign memory failed\n");
 }
 
+static const struct adsp_data kona_adsp_resource;
+static const struct adsp_data kona_cdsp_resource;
+static const struct adsp_data kona_slpi_resource;
+
 static int adsp_probe(struct platform_device *pdev)
 {
 	const struct adsp_data *desc;
@@ -655,8 +659,20 @@ static int adsp_probe(struct platform_device *pdev)
 	int ret;
 
 	desc = of_device_get_match_data(&pdev->dev);
-	if (!desc)
-		return -EINVAL;
+	if (!desc) {
+		const char *qfw = NULL;
+
+		if (of_property_read_string(pdev->dev.of_node, "qcom,firmware-name", &qfw))
+			return -ENODEV;
+		if (!strcmp(qfw, "adsp"))
+			desc = &kona_adsp_resource;
+		else if (!strcmp(qfw, "cdsp"))
+			desc = &kona_cdsp_resource;
+		else if (!strcmp(qfw, "slpi"))
+			desc = &kona_slpi_resource;
+		else
+			return -ENODEV;
+	}
 
 	if (!qcom_scm_is_available())
 		return -EPROBE_DEFER;
@@ -843,6 +859,37 @@ static const struct adsp_data sm8150_adsp_resource = {
 		.ssr_name = "lpass",
 		.sysmon_name = "adsp",
 		.ssctl_id = 0x14,
+};
+
+static const struct adsp_data kona_adsp_resource = {
+	.crash_reason_smem = 423,
+	.firmware_name = "adsp.mdt",
+	.pas_id = 1,
+	.minidump_id = 5,
+	.auto_boot = false,
+	.ssr_name = "lpass",
+	.sysmon_name = "adsp",
+	.ssctl_id = 0x14,
+};
+
+static const struct adsp_data kona_cdsp_resource = {
+	.crash_reason_smem = 601,
+	.firmware_name = "cdsp.mdt",
+	.pas_id = 18,
+	.auto_boot = false,
+	.ssr_name = "cdsp",
+	.sysmon_name = "cdsp",
+	.ssctl_id = 0x17,
+};
+
+static const struct adsp_data kona_slpi_resource = {
+	.crash_reason_smem = 424,
+	.firmware_name = "slpi.mdt",
+	.pas_id = 12,
+	.auto_boot = false,
+	.ssr_name = "dsps",
+	.sysmon_name = "slpi",
+	.ssctl_id = 0x16,
 };
 
 static const struct adsp_data sm8250_adsp_resource = {
@@ -1280,6 +1327,9 @@ static const struct of_device_id adsp_of_match[] = {
 	{ .compatible = "qcom,sm8150-cdsp-pas", .data = &sm8150_cdsp_resource},
 	{ .compatible = "qcom,sm8150-mpss-pas", .data = &mpss_resource_init},
 	{ .compatible = "qcom,sm8150-slpi-pas", .data = &sdm845_slpi_resource_init},
+	{ .compatible = "qcom,kona-adsp-pas", .data = &kona_adsp_resource},
+	{ .compatible = "qcom,kona-cdsp-pas", .data = &kona_cdsp_resource},
+	{ .compatible = "qcom,pil-tz-generic", .data = NULL},
 	{ .compatible = "qcom,sm8250-adsp-pas", .data = &sm8250_adsp_resource},
 	{ .compatible = "qcom,sm8250-cdsp-pas", .data = &sm8250_cdsp_resource},
 	{ .compatible = "qcom,sm8250-slpi-pas", .data = &sdm845_slpi_resource_init},
