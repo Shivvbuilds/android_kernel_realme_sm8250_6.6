@@ -1158,7 +1158,10 @@ static int rpmh_rsc_probe(struct platform_device *pdev)
 			if (!of_node_name_eq(sub, "drv"))
 				continue;
 			for_each_child_of_node(sub, grand) {
-				if (of_device_is_compatible(grand, "qcom,sm8250-rpmh-clk"))
+				if (of_device_is_compatible(grand, "qcom,sm8250-rpmh-clk") ||
+				    of_device_is_compatible(grand, "qcom,sde-rsc-rpmh") ||
+				    of_device_is_compatible(grand, "qcom,rpmh-vrm-regulator") ||
+				    of_device_is_compatible(grand, "qcom,rpmh-arc-regulator"))
 					of_platform_device_create(grand, NULL, &pdev->dev);
 			}
 		}

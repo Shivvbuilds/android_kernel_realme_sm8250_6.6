@@ -814,8 +814,17 @@ int geni_icc_get(struct geni_se *se, const char *icc_ddr)
 			continue;
 
 		se->icc_paths[i].path = devm_of_icc_get(se->dev, icc_names[i]);
-		if (IS_ERR(se->icc_paths[i].path))
+		if (IS_ERR(se->icc_paths[i].path)) {
+			err = PTR_ERR(se->icc_paths[i].path);
+			if (err == -ENODATA || err == -EPROBE_DEFER) {
+				dev_warn_once(se->dev,
+					      "ICC path '%s' unavailable (%d), continuing without BW vote\n",
+					      icc_names[i], err);
+				se->icc_paths[i].path = NULL;
+				continue;
+			}
 			goto err;
+		}
 	}
 
 	return 0;
@@ -922,20 +931,20 @@ static int geni_se_probe(struct platform_device *pdev)
 
 		ret = of_count_phandle_with_args(dev->of_node, "clocks", "#clock-cells");
 		if (ret < 0) {
-			dev_err(dev, "invalid clocks property at %pOF\n", dev->of_node);
-			return ret;
-		}
-
-		if (ret < wrapper->num_clks) {
+			/* Vendor 4.19/5.15 Kona DT omits wrapper clocks on qupv3_*_geni_se. */
+			dev_warn(dev, "no clocks property at %pOF, keeping boot clocks\n",
+				 dev->of_node);
+			wrapper->num_clks = 0;
+		} else if (ret < wrapper->num_clks) {
 			dev_err(dev, "invalid clocks count at %pOF, expected %d entries\n",
 				dev->of_node, wrapper->num_clks);
 			return -EINVAL;
-		}
-
-		ret = devm_clk_bulk_get(dev, wrapper->num_clks, wrapper->clks);
-		if (ret) {
-			dev_err(dev, "Err getting clks %d\n", ret);
-			return ret;
+		} else {
+			ret = devm_clk_bulk_get(dev, wrapper->num_clks, wrapper->clks);
+			if (ret) {
+				dev_err(dev, "Err getting clks %d\n", ret);
+				return ret;
+			}
 		}
 	}
 

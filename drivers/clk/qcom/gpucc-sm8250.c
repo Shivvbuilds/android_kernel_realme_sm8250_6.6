@@ -234,7 +234,7 @@ static struct gdsc gpu_cx_gdsc = {
 		.name = "gpu_cx_gdsc",
 	},
 	.pwrsts = PWRSTS_OFF_ON,
-	.flags = VOTABLE,
+	.flags = VOTABLE | ALWAYS_ON,
 };
 
 static struct gdsc gpu_gx_gdsc = {
@@ -284,6 +284,19 @@ static const struct regmap_config gpu_cc_sm8250_regmap_config = {
 	.fast_io = true,
 };
 
+static struct clk_regmap *gpu_cc_kona_clocks[17] = {
+	[0] = &gpu_cc_ahb_clk.clkr,
+	[1] = &gpu_cc_crc_ahb_clk.clkr,
+	[3] = &gpu_cc_cx_gmu_clk.clkr,
+	[7] = &gpu_cc_cx_snoc_dvm_clk.clkr,
+	[8] = &gpu_cc_cxo_aon_clk.clkr,
+	[9] = &gpu_cc_cxo_clk.clkr,
+	[10] = &gpu_cc_gmu_clk_src.clkr,
+	[11] = &gpu_cc_gx_gmu_clk.clkr,
+	[14] = &gpu_cc_pll1.clkr,
+	[16] = &gpu_cc_hlos1_vote_gpu_smmu_clk.clkr,
+};
+
 static const struct qcom_cc_desc gpu_cc_sm8250_desc = {
 	.config = &gpu_cc_sm8250_regmap_config,
 	.clks = gpu_cc_sm8250_clocks,
@@ -294,8 +307,19 @@ static const struct qcom_cc_desc gpu_cc_sm8250_desc = {
 	.num_gdscs = ARRAY_SIZE(gpu_cc_sm8250_gdscs),
 };
 
+static const struct qcom_cc_desc gpu_cc_kona_desc = {
+	.config = &gpu_cc_sm8250_regmap_config,
+	.clks = gpu_cc_kona_clocks,
+	.num_clks = ARRAY_SIZE(gpu_cc_kona_clocks),
+	.resets = gpu_cc_sm8250_resets,
+	.num_resets = ARRAY_SIZE(gpu_cc_sm8250_resets),
+	.gdscs = gpu_cc_sm8250_gdscs,
+	.num_gdscs = ARRAY_SIZE(gpu_cc_sm8250_gdscs),
+};
+
 static const struct of_device_id gpu_cc_sm8250_match_table[] = {
 	{ .compatible = "qcom,sm8250-gpucc" },
+	{ .compatible = "qcom,gpucc-kona" },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, gpu_cc_sm8250_match_table);
@@ -319,6 +343,9 @@ static int gpu_cc_sm8250_probe(struct platform_device *pdev)
 	mask |= CX_GMU_CBCR_SLEEP_MASK << CX_GMU_CBCR_SLEEP_SHIFT;
 	value = 0xf << CX_GMU_CBCR_WAKE_SHIFT | 0xf << CX_GMU_CBCR_SLEEP_SHIFT;
 	regmap_update_bits(regmap, 0x1098, mask, value);
+
+	if (of_device_is_compatible(pdev->dev.of_node, "qcom,gpucc-kona"))
+		return qcom_cc_really_probe(pdev, &gpu_cc_kona_desc, regmap);
 
 	return qcom_cc_really_probe(pdev, &gpu_cc_sm8250_desc, regmap);
 }

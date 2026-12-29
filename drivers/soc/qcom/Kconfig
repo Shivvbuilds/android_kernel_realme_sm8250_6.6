@@ -75,7 +75,7 @@ config QCOM_KRYO_L2_ACCESSORS
 	depends on (ARCH_QCOM || COMPILE_TEST) && ARM64
 
 config QCOM_MDT_LOADER
-	tristate
+	tristate "Qualcomm MDT firmware loader"
 	select QCOM_SCM
 
 config QCOM_OCMEM

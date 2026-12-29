@@ -138,9 +138,9 @@ static const struct parent_map disp_cc_parent_map_2[] = {
 };
 
 static const struct clk_parent_data disp_cc_parent_data_2[] = {
-	{ .fw_name = "bi_tcxo" },
-	{ .fw_name = "dsi0_phy_pll_out_byteclk" },
-	{ .fw_name = "dsi1_phy_pll_out_byteclk" },
+	{ .fw_name = "bi_tcxo", .name = "bi_tcxo" },
+	{ .fw_name = "dsi0_phy_pll_out_byteclk", .name = "dsi0_phy_pll_out_byteclk" },
+	{ .fw_name = "dsi1_phy_pll_out_byteclk", .name = "dsi1_phy_pll_out_byteclk" },
 };
 
 static const struct parent_map disp_cc_parent_map_3[] = {
@@ -149,7 +149,7 @@ static const struct parent_map disp_cc_parent_map_3[] = {
 };
 
 static const struct clk_parent_data disp_cc_parent_data_3[] = {
-	{ .fw_name = "bi_tcxo" },
+	{ .fw_name = "bi_tcxo", .name = "bi_tcxo" },
 	{ .hw = &disp_cc_pll1.clkr.hw },
 };
 
@@ -160,7 +160,7 @@ static const struct parent_map disp_cc_parent_map_4[] = {
 };
 
 static const struct clk_parent_data disp_cc_parent_data_4[] = {
-	{ .fw_name = "bi_tcxo" },
+	{ .fw_name = "bi_tcxo", .name = "bi_tcxo" },
 	{ .fw_name = "edp_phy_pll_link_clk" },
 	{ .fw_name = "edp_phy_pll_vco_div_clk" },
 };
@@ -172,7 +172,7 @@ static const struct parent_map disp_cc_parent_map_5[] = {
 };
 
 static const struct clk_parent_data disp_cc_parent_data_5[] = {
-	{ .fw_name = "bi_tcxo" },
+	{ .fw_name = "bi_tcxo", .name = "bi_tcxo" },
 	{ .hw = &disp_cc_pll0.clkr.hw },
 	{ .hw = &disp_cc_pll1.clkr.hw },
 };
@@ -184,9 +184,9 @@ static const struct parent_map disp_cc_parent_map_6[] = {
 };
 
 static const struct clk_parent_data disp_cc_parent_data_6[] = {
-	{ .fw_name = "bi_tcxo" },
-	{ .fw_name = "dsi0_phy_pll_out_dsiclk" },
-	{ .fw_name = "dsi1_phy_pll_out_dsiclk" },
+	{ .fw_name = "bi_tcxo", .name = "bi_tcxo" },
+	{ .fw_name = "dsi0_phy_pll_out_dsiclk", .name = "dsi0_phy_pll_out_dsiclk" },
+	{ .fw_name = "dsi1_phy_pll_out_dsiclk", .name = "dsi1_phy_pll_out_dsiclk" },
 };
 
 static const struct parent_map disp_cc_parent_map_7[] = {
@@ -1235,10 +1235,81 @@ static const struct regmap_config disp_cc_sm8250_regmap_config = {
 	.fast_io	= true,
 };
 
+static struct clk_regmap *disp_cc_kona_clocks[] = {
+	[0] = &disp_cc_mdss_ahb_clk.clkr,
+	[1] = &disp_cc_mdss_ahb_clk_src.clkr,
+	[2] = &disp_cc_mdss_byte0_clk.clkr,
+	[3] = &disp_cc_mdss_byte0_clk_src.clkr,
+	[4] = &disp_cc_mdss_byte0_div_clk_src.clkr,
+	[5] = &disp_cc_mdss_byte0_intf_clk.clkr,
+	[6] = &disp_cc_mdss_byte1_clk.clkr,
+	[7] = &disp_cc_mdss_byte1_clk_src.clkr,
+	[8] = &disp_cc_mdss_byte1_div_clk_src.clkr,
+	[9] = &disp_cc_mdss_byte1_intf_clk.clkr,
+	[10] = &disp_cc_mdss_dp_aux1_clk.clkr,
+	[11] = &disp_cc_mdss_dp_aux1_clk_src.clkr,
+	[12] = &disp_cc_mdss_dp_aux_clk.clkr,
+	[13] = &disp_cc_mdss_dp_aux_clk_src.clkr,
+	[14] = &disp_cc_mdss_dp_link1_clk.clkr,
+	[15] = &disp_cc_mdss_dp_link1_clk_src.clkr,
+	[16] = &disp_cc_mdss_dp_link1_div_clk_src.clkr,
+	[17] = &disp_cc_mdss_dp_link1_intf_clk.clkr,
+	[18] = &disp_cc_mdss_dp_link_clk.clkr,
+	[19] = &disp_cc_mdss_dp_link_clk_src.clkr,
+	[20] = &disp_cc_mdss_dp_link_div_clk_src.clkr,
+	[21] = &disp_cc_mdss_dp_link_intf_clk.clkr,
+	[22] = &disp_cc_mdss_dp_pixel1_clk.clkr,
+	[23] = &disp_cc_mdss_dp_pixel1_clk_src.clkr,
+	[24] = &disp_cc_mdss_dp_pixel2_clk.clkr,
+	[25] = &disp_cc_mdss_dp_pixel2_clk_src.clkr,
+	[26] = &disp_cc_mdss_dp_pixel_clk.clkr,
+	[27] = &disp_cc_mdss_dp_pixel_clk_src.clkr,
+	[28] = &disp_cc_mdss_edp_aux_clk.clkr,
+	[29] = &disp_cc_mdss_edp_aux_clk_src.clkr,
+	[30] = &disp_cc_mdss_edp_gtc_clk.clkr,
+	[31] = &disp_cc_mdss_edp_gtc_clk_src.clkr,
+	[32] = &disp_cc_mdss_edp_link_clk.clkr,
+	[33] = &disp_cc_mdss_edp_link_clk_src.clkr,
+	[34] = &disp_cc_mdss_edp_link_div_clk_src.clkr,
+	[35] = &disp_cc_mdss_edp_link_intf_clk.clkr,
+	[36] = &disp_cc_mdss_edp_pixel_clk.clkr,
+	[37] = &disp_cc_mdss_edp_pixel_clk_src.clkr,
+	[38] = &disp_cc_mdss_esc0_clk.clkr,
+	[39] = &disp_cc_mdss_esc0_clk_src.clkr,
+	[40] = &disp_cc_mdss_esc1_clk.clkr,
+	[41] = &disp_cc_mdss_esc1_clk_src.clkr,
+	[42] = &disp_cc_mdss_mdp_clk.clkr,
+	[43] = &disp_cc_mdss_mdp_clk_src.clkr,
+	[44] = &disp_cc_mdss_mdp_lut_clk.clkr,
+	[45] = &disp_cc_mdss_non_gdsc_ahb_clk.clkr,
+	[46] = &disp_cc_mdss_pclk0_clk.clkr,
+	[47] = &disp_cc_mdss_pclk0_clk_src.clkr,
+	[48] = &disp_cc_mdss_pclk1_clk.clkr,
+	[49] = &disp_cc_mdss_pclk1_clk_src.clkr,
+	[50] = &disp_cc_mdss_rot_clk.clkr,
+	[51] = &disp_cc_mdss_rot_clk_src.clkr,
+	[52] = &disp_cc_mdss_rscc_ahb_clk.clkr,
+	[53] = &disp_cc_mdss_rscc_vsync_clk.clkr,
+	[54] = &disp_cc_mdss_vsync_clk.clkr,
+	[55] = &disp_cc_mdss_vsync_clk_src.clkr,
+	[56] = &disp_cc_pll0.clkr,
+	[57] = &disp_cc_pll1.clkr,
+};
+
 static const struct qcom_cc_desc disp_cc_sm8250_desc = {
 	.config = &disp_cc_sm8250_regmap_config,
 	.clks = disp_cc_sm8250_clocks,
 	.num_clks = ARRAY_SIZE(disp_cc_sm8250_clocks),
+	.resets = disp_cc_sm8250_resets,
+	.num_resets = ARRAY_SIZE(disp_cc_sm8250_resets),
+	.gdscs = disp_cc_sm8250_gdscs,
+	.num_gdscs = ARRAY_SIZE(disp_cc_sm8250_gdscs),
+};
+
+static const struct qcom_cc_desc disp_cc_kona_desc = {
+	.config = &disp_cc_sm8250_regmap_config,
+	.clks = disp_cc_kona_clocks,
+	.num_clks = ARRAY_SIZE(disp_cc_kona_clocks),
 	.resets = disp_cc_sm8250_resets,
 	.num_resets = ARRAY_SIZE(disp_cc_sm8250_resets),
 	.gdscs = disp_cc_sm8250_gdscs,
@@ -1250,6 +1321,7 @@ static const struct of_device_id disp_cc_sm8250_match_table[] = {
 	{ .compatible = "qcom,sm8150-dispcc" },
 	{ .compatible = "qcom,sm8250-dispcc" },
 	{ .compatible = "qcom,sm8350-dispcc" },
+	{ .compatible = "qcom,kona-dispcc" },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, disp_cc_sm8250_match_table);
@@ -1376,7 +1448,10 @@ static int disp_cc_sm8250_probe(struct platform_device *pdev)
 	/* DISP_CC_XO_CLK always-on */
 	regmap_update_bits(regmap, 0x605c, BIT(0), BIT(0));
 
-	ret = qcom_cc_really_probe(pdev, &disp_cc_sm8250_desc, regmap);
+	if (of_device_is_compatible(pdev->dev.of_node, "qcom,kona-dispcc"))
+		ret = qcom_cc_really_probe(pdev, &disp_cc_kona_desc, regmap);
+	else
+		ret = qcom_cc_really_probe(pdev, &disp_cc_sm8250_desc, regmap);
 
 	pm_runtime_put(&pdev->dev);
 

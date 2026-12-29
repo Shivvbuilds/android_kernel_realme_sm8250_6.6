@@ -138,6 +138,7 @@ static int qcom_refgen_probe(struct platform_device *pdev)
 static const struct of_device_id qcom_refgen_match_table[] = {
 	{ .compatible = "qcom,sdm845-refgen-regulator", .data = &sdm845_refgen_desc },
 	{ .compatible = "qcom,sm8250-refgen-regulator", .data = &sm8250_refgen_desc },
+	{ .compatible = "qcom,refgen-kona-regulator", .data = &sm8250_refgen_desc },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, qcom_refgen_match_table);

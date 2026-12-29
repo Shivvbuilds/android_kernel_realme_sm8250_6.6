@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Standalone Kona v4.1 7nm DSI PLL module for SM8250 spartan (6.6).
+
+ccflags-y += -I$(src) -I$(src)/include
+
+obj-m += mdss-pll.o
+mdss-pll-y := pll_drv.o dsi_pll_7nm.o

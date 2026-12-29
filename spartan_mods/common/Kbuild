@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Stage-2 common providers and non-secure bring-up stubs for SM8250 spartan (6.6).
+
+ccflags-y += -I$(src)/include -DCONFIG_QCOM_PANEL_EVENT_NOTIFIER_MODULE=1
+
+obj-m += boot_mode.o
+obj-m += panel_event_notifier.o
+obj-m += sm8250_reboot_mode.o
+obj-m += oplus_mdmrst.o
+obj-m += spartan_stage2_stubs.o
+obj-m += rpmh_regulator_kona.o

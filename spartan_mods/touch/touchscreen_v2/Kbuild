@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# OPLUS Touchscreen v2 core + FocalTech FT3658U
+# external modules for SM8250 Linux 6.6 GKI.
+
+ccflags-y += \
+	-I$(src) \
+	-I$(src)/include \
+	-DCONFIG_TOUCHPANEL_OPLUS_MODULE \
+	-DCONFIG_TOUCHPANEL_FOCAL_MODULE \
+	-DCONFIG_TOUCHPANEL_FOCAL_FT3658U_MODULE \
+	-DOPLUS_FEATURE_TP_BASIC \
+	-DCONFIG_QCOM_PANEL_EVENT_NOTIFIER_MODULE=1 \
+	-Wframe-larger-than=4096 \
+	-DOPLUS_FEATURE_DISPLAY
+
+obj-m += oplus_bsp_tp_comon.o
+oplus_bsp_tp_comon-y := \
+	util_interface/touch_interfaces.o \
+	touch_comon_api/touch_comon_api.o \
+	touchpanel_healthinfo/touchpanel_healthinfo.o \
+	touchpanel_healthinfo/touchpanel_exception.o \
+	touchpanel_autotest/touchpanel_autotest.o \
+	touchpanel_prevention/touchpanel_prevention.o \
+	touchpanel_common_driver.o \
+	touchpanel_proc.o \
+	tp_ioctl.o \
+	message_list.o \
+	touch_pen/touch_pen_core.o \
+	touch_pen/touch_pen_algo.o \
+	touchpanel_tui_support/touchpanel_tui_support.o
+
+obj-m += oplus_bsp_tp_focal_common.o
+oplus_bsp_tp_focal_common-y := \
+	Focal/focal_common.o
+
+obj-m += oplus_bsp_tp_ft3658u.o
+oplus_bsp_tp_ft3658u-y := \
+	Focal/ft3658u/focal_drivers_ft3658u.o \
+	Focal/ft3658u/focal_test_ft3658u.o

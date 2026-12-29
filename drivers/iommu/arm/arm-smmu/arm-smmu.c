@@ -586,6 +586,9 @@ void arm_smmu_write_context_bank(struct arm_smmu_device *smmu, int idx)
 	/* SCTLR */
 	reg = ARM_SMMU_SCTLR_CFIE | ARM_SMMU_SCTLR_CFRE | ARM_SMMU_SCTLR_AFE |
 	      ARM_SMMU_SCTLR_TRE | ARM_SMMU_SCTLR_M;
+	if (smmu->dev->of_node &&
+	    of_property_read_bool(smmu->dev->of_node, "qcom,skip-init"))
+		reg |= ARM_SMMU_SCTLR_HUPCF;
 	if (stage1)
 		reg |= ARM_SMMU_SCTLR_S1_ASIDPNE;
 	if (IS_ENABLED(CONFIG_CPU_BIG_ENDIAN))
@@ -781,9 +784,46 @@ static int arm_smmu_init_domain_context(struct iommu_domain *domain,
 
 	domain->geometry.force_aperture = true;
 
+	/*
+	 * On qcom,skip-init, ABL's live cont_splash scanout uses SMR[6]
+	 * (0x9c000000..0x9e300000). Identity-map it BEFORE switching S2CR[6]
+	 * to this new context bank so active MDP DMA never faults mid-handoff.
+	 */
+	if (smmu->dev->of_node &&
+	    of_property_read_bool(smmu->dev->of_node, "qcom,skip-init") &&
+	    dev && dev->of_node &&
+	    of_device_is_compatible(dev->of_node, "qcom,smmu_sde_unsec")) {
+		unsigned long addr = 0x9c000000UL;
+		size_t mapped = 0;
+		int mrc;
+
+		mrc = pgtbl_ops->map_pages(pgtbl_ops, addr, addr, SZ_2M, 17,
+					   IOMMU_READ | IOMMU_WRITE,
+					   GFP_KERNEL, &mapped);
+		if (!mrc) {
+			size_t mapped2 = 0;
+
+			mrc = pgtbl_ops->map_pages(pgtbl_ops,
+						   addr + 17UL * SZ_2M,
+						   addr + 17UL * SZ_2M,
+						   SZ_4K, 256,
+						   IOMMU_READ | IOMMU_WRITE,
+						   GFP_KERNEL, &mapped2);
+			mapped += mapped2;
+		}
+		dev_notice(smmu->dev,
+			   "skip-init: cont_splash 1:1 map CB %d rc=%d mapped=0x%zx\n",
+			   cfg->cbndx, mrc, mapped);
+	}
+
 	/* Initialise the context bank with our page table cfg */
 	arm_smmu_init_context_bank(smmu_domain, &pgtbl_cfg);
 	arm_smmu_write_context_bank(smmu, cfg->cbndx);
+	if (smmu->dev->of_node &&
+	    of_property_read_bool(smmu->dev->of_node, "qcom,skip-init")) {
+		wmb();
+		arm_smmu_tlb_sync_context(smmu_domain);
+	}
 
 	/*
 	 * Request context fault interrupt. Do this last to avoid the
@@ -934,6 +974,11 @@ static void arm_smmu_test_smr_masks(struct arm_smmu_device *smmu)
 
 	if (!smmu->smrs)
 		return;
+	if (smmu->dev->of_node &&
+	    of_property_read_bool(smmu->dev->of_node, "qcom,skip-init")) {
+		smmu->smr_mask_mask = smmu->streamid_mask;
+		return;
+	}
 	/*
 	 * If we've had to accommodate firmware memory regions, we may
 	 * have live SMRs by now; tread carefully...
@@ -1099,6 +1144,13 @@ static int arm_smmu_domain_add_master(struct arm_smmu_domain *smmu_domain,
 	for_each_cfg_sme(cfg, fwspec, i, idx) {
 		if (type == s2cr[idx].type && cbndx == s2cr[idx].cbndx)
 			continue;
+
+		if (smmu->dev->of_node &&
+		    of_property_read_bool(smmu->dev->of_node, "qcom,skip-init"))
+			dev_notice(smmu->dev,
+				   "skip-init: S2CR[%d] %u:%u -> %u:%u\n",
+				   idx, s2cr[idx].type, s2cr[idx].cbndx,
+				   type, cbndx);
 
 		s2cr[idx].type = type;
 		s2cr[idx].privcfg = S2CR_PRIVCFG_DEFAULT;
@@ -1599,6 +1651,8 @@ static void arm_smmu_device_reset(struct arm_smmu_device *smmu)
 {
 	int i;
 	u32 reg;
+	bool skip_init = smmu->dev->of_node &&
+			 of_property_read_bool(smmu->dev->of_node, "qcom,skip-init");
 
 	/* clear global FSR */
 	reg = arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_sGFSR);
@@ -1608,13 +1662,26 @@ static void arm_smmu_device_reset(struct arm_smmu_device *smmu)
 	 * Reset stream mapping groups: Initial values mark all SMRn as
 	 * invalid and all S2CRn as bypass unless overridden.
 	 */
-	for (i = 0; i < smmu->num_mapping_groups; ++i)
+	for (i = 0; i < smmu->num_mapping_groups; ++i) {
+		if (skip_init && smmu->smrs && smmu->smrs[i].pinned)
+			continue;
 		arm_smmu_write_sme(smmu, i);
+	}
 
 	/* Make sure all context banks are disabled and clear CB_FSR  */
 	for (i = 0; i < smmu->num_context_banks; ++i) {
+		if (skip_init && test_bit(i, smmu->context_map))
+			continue;
 		arm_smmu_write_context_bank(smmu, i);
 		arm_smmu_cb_write(smmu, i, ARM_SMMU_CB_FSR, ARM_SMMU_FSR_FAULT);
+	}
+
+	if (skip_init) {
+		dev_notice(smmu->dev,
+			   "qcom,skip-init: preserved live sCR0=0x%x sACR=0x%x\n",
+			   arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_sCR0),
+			   arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_sACR));
+		return;
 	}
 
 	/* Invalidate the TLB, just in case */
@@ -1904,6 +1971,7 @@ static const struct of_device_id arm_smmu_of_match[] = {
 	{ .compatible = "cavium,smmu-v2", .data = &cavium_smmuv2 },
 	{ .compatible = "nvidia,smmu-500", .data = &arm_mmu500 },
 	{ .compatible = "qcom,smmu-v2", .data = &qcom_smmuv2 },
+	{ .compatible = "qcom,qsmmu-v500", .data = &arm_mmu500 },
 	{ },
 };
 MODULE_DEVICE_TABLE(of, arm_smmu_of_match);
@@ -2019,6 +2087,12 @@ static void arm_smmu_rmr_install_bypass_smr(struct arm_smmu_device *smmu)
 	u32 reg;
 
 	INIT_LIST_HEAD(&rmr_list);
+	if (smmu->dev->of_node &&
+	    of_property_read_bool(smmu->dev->of_node, "qcom,skip-init")) {
+		dev_notice(smmu->dev,
+			   "qcom,skip-init: skipping CLIENTPD disable & RMR reset\n");
+		return;
+	}
 	iort_get_rmr_sids(dev_fwnode(smmu->dev), &rmr_list);
 
 	/*
@@ -2082,9 +2156,19 @@ static int arm_smmu_device_probe(struct platform_device *pdev)
 	if (err)
 		return err;
 
-	smmu->base = devm_platform_get_and_ioremap_resource(pdev, 0, &res);
-	if (IS_ERR(smmu->base))
-		return PTR_ERR(smmu->base);
+	if (dev->of_node && of_node_name_eq(dev->of_node, "kgsl-smmu")) {
+		/* kgsl-smmu shares 0x3da0000 with qcom,kgsl-iommu; avoid request_mem_region clash. */
+		res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+		if (!res)
+			return -ENODEV;
+		smmu->base = devm_ioremap(dev, res->start, resource_size(res));
+		if (!smmu->base)
+			return -ENOMEM;
+	} else {
+		smmu->base = devm_platform_get_and_ioremap_resource(pdev, 0, &res);
+		if (IS_ERR(smmu->base))
+			return PTR_ERR(smmu->base);
+	}
 	smmu->ioaddr = res->start;
 
 	/*
@@ -2210,7 +2294,9 @@ static void arm_smmu_device_shutdown(struct platform_device *pdev)
 
 	arm_smmu_rpm_get(smmu);
 	/* Turn the thing off */
-	arm_smmu_gr0_write(smmu, ARM_SMMU_GR0_sCR0, ARM_SMMU_sCR0_CLIENTPD);
+	if (!(smmu->dev->of_node &&
+	      of_property_read_bool(smmu->dev->of_node, "qcom,skip-init")))
+		arm_smmu_gr0_write(smmu, ARM_SMMU_GR0_sCR0, ARM_SMMU_sCR0_CLIENTPD);
 	arm_smmu_rpm_put(smmu);
 
 	if (pm_runtime_enabled(smmu->dev))

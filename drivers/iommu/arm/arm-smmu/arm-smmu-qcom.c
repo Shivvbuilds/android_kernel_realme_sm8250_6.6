@@ -260,6 +260,10 @@ static const struct of_device_id qcom_smmu_client_of_match[] __maybe_unused = {
 	{ .compatible = "qcom,sm6375-mdss" },
 	{ .compatible = "qcom,sm8150-mdss" },
 	{ .compatible = "qcom,sm8250-mdss" },
+	{ .compatible = "qcom,ufshc" },
+	{ .compatible = "qcom,dwc-usb3-msm" },
+	{ .compatible = "qcom,smmu-kgsl-cb" },
+	{ .compatible = "qcom,gpu-gmu" },
 	{ }
 };
 
@@ -274,7 +278,9 @@ static int qcom_smmu_init_context(struct arm_smmu_domain *smmu_domain,
 static int qcom_smmu_cfg_probe(struct arm_smmu_device *smmu)
 {
 	struct qcom_smmu *qsmmu = to_qcom_smmu(smmu);
-	unsigned int last_s2cr;
+	unsigned int last_s2cr, last_idx;
+	bool skip_init = smmu->dev->of_node &&
+			 of_property_read_bool(smmu->dev->of_node, "qcom,skip-init");
 	u32 reg;
 	u32 smr;
 	int i;
@@ -305,9 +311,10 @@ static int qcom_smmu_cfg_probe(struct arm_smmu_device *smmu)
 	 * detect if we need to apply the bypass quirk.
 	 */
 	if (smmu->num_mapping_groups > 128)
-		last_s2cr = ARM_SMMU_GR0_S2CR(127);
+		last_idx = 127;
 	else
-		last_s2cr = ARM_SMMU_GR0_S2CR(smmu->num_mapping_groups - 1);
+		last_idx = smmu->num_mapping_groups - 1;
+	last_s2cr = ARM_SMMU_GR0_S2CR(last_idx);
 
 	/*
 	 * With some firmware versions writes to S2CR of type FAULT are
@@ -315,14 +322,24 @@ static int qcom_smmu_cfg_probe(struct arm_smmu_device *smmu)
 	 * register. Perform a write to S2CR to detect if this is the case and
 	 * if so reserve a context bank to emulate bypass streams.
 	 */
-	reg = FIELD_PREP(ARM_SMMU_S2CR_TYPE, S2CR_TYPE_BYPASS) |
-	      FIELD_PREP(ARM_SMMU_S2CR_CBNDX, 0xff) |
-	      FIELD_PREP(ARM_SMMU_S2CR_PRIVCFG, S2CR_PRIVCFG_DEFAULT);
-	arm_smmu_gr0_write(smmu, last_s2cr, reg);
-	reg = arm_smmu_gr0_read(smmu, last_s2cr);
+	if (skip_init &&
+	    FIELD_GET(ARM_SMMU_SMR_VALID,
+		      arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_SMR(last_idx)))) {
+		/* Do not clobber a live boot SMR; assume bypass quirk on Kona. */
+		reg = 0;
+	} else {
+		reg = FIELD_PREP(ARM_SMMU_S2CR_TYPE, S2CR_TYPE_BYPASS) |
+		      FIELD_PREP(ARM_SMMU_S2CR_CBNDX, 0xff) |
+		      FIELD_PREP(ARM_SMMU_S2CR_PRIVCFG, S2CR_PRIVCFG_DEFAULT);
+		arm_smmu_gr0_write(smmu, last_s2cr, reg);
+		reg = arm_smmu_gr0_read(smmu, last_s2cr);
+	}
 	if (FIELD_GET(ARM_SMMU_S2CR_TYPE, reg) != S2CR_TYPE_BYPASS) {
 		qsmmu->bypass_quirk = true;
-		qsmmu->bypass_cbndx = smmu->num_context_banks - 1;
+		if (skip_init && smmu->num_context_banks >= 8)
+			qsmmu->bypass_cbndx = smmu->num_context_banks - 4;
+		else
+			qsmmu->bypass_cbndx = smmu->num_context_banks - 1;
 
 		set_bit(qsmmu->bypass_cbndx, smmu->context_map);
 
@@ -347,9 +364,26 @@ static int qcom_smmu_cfg_probe(struct arm_smmu_device *smmu)
 			smmu->smrs[i].mask = FIELD_GET(ARM_SMMU_SMR_MASK, smr);
 			smmu->smrs[i].valid = true;
 
-			smmu->s2crs[i].type = S2CR_TYPE_BYPASS;
-			smmu->s2crs[i].privcfg = S2CR_PRIVCFG_DEFAULT;
-			smmu->s2crs[i].cbndx = 0xff;
+			if (skip_init) {
+				u32 s2cr = arm_smmu_gr0_read(smmu, ARM_SMMU_GR0_S2CR(i));
+				u32 cbndx = FIELD_GET(ARM_SMMU_S2CR_CBNDX, s2cr);
+
+				smmu->smrs[i].pinned = true;
+				smmu->s2crs[i].type = FIELD_GET(ARM_SMMU_S2CR_TYPE, s2cr);
+				smmu->s2crs[i].privcfg = FIELD_GET(ARM_SMMU_S2CR_PRIVCFG, s2cr);
+				smmu->s2crs[i].cbndx = cbndx;
+				smmu->s2crs[i].count = 1;
+				if (smmu->s2crs[i].type == S2CR_TYPE_TRANS &&
+				    cbndx < smmu->num_context_banks)
+					set_bit(cbndx, smmu->context_map);
+				dev_notice(smmu->dev,
+					   "\tskip-init pinned SMR[%d] id=0x%04x mask=0x%04x S2CR=0x%08x\n",
+					   i, smmu->smrs[i].id, smmu->smrs[i].mask, s2cr);
+			} else {
+				smmu->s2crs[i].type = S2CR_TYPE_BYPASS;
+				smmu->s2crs[i].privcfg = S2CR_PRIVCFG_DEFAULT;
+				smmu->s2crs[i].cbndx = 0xff;
+			}
 		}
 	}
 
@@ -575,6 +609,7 @@ static const struct of_device_id __maybe_unused qcom_smmu_impl_of_match[] = {
 	{ .compatible = "qcom,sm8250-smmu-500", .data = &qcom_smmu_500_impl0_data },
 	{ .compatible = "qcom,sm8350-smmu-500", .data = &qcom_smmu_500_impl0_data },
 	{ .compatible = "qcom,sm8450-smmu-500", .data = &qcom_smmu_500_impl0_data },
+	{ .compatible = "qcom,qsmmu-v500", .data = &qcom_smmu_500_impl0_data },
 	{ .compatible = "qcom,smmu-500", .data = &qcom_smmu_500_impl0_data },
 	{ }
 };
@@ -615,3 +650,60 @@ struct arm_smmu_device *qcom_smmu_impl_init(struct arm_smmu_device *smmu)
 
 	return smmu;
 }
+
+static inline struct arm_smmu_domain *qcom_to_smmu_domain(struct iommu_domain *dom)
+{
+	return container_of(dom, struct arm_smmu_domain, domain);
+}
+
+int qcom_iommu_get_context_bank_nr(struct iommu_domain *domain)
+{
+	struct arm_smmu_domain *smmu_domain;
+
+	if (!domain)
+		return -EINVAL;
+	smmu_domain = qcom_to_smmu_domain(domain);
+	if (!smmu_domain->smmu)
+		return -ENODEV;
+	return smmu_domain->cfg.cbndx;
+}
+EXPORT_SYMBOL_GPL(qcom_iommu_get_context_bank_nr);
+
+int qcom_iommu_get_asid_nr(struct iommu_domain *domain)
+{
+	struct arm_smmu_domain *smmu_domain;
+
+	if (!domain)
+		return -EINVAL;
+	smmu_domain = qcom_to_smmu_domain(domain);
+	if (!smmu_domain->smmu)
+		return -ENODEV;
+	return smmu_domain->cfg.asid;
+}
+EXPORT_SYMBOL_GPL(qcom_iommu_get_asid_nr);
+
+int qcom_iommu_set_fault_model(struct iommu_domain *domain, int fault_model)
+{
+	struct arm_smmu_domain *smmu_domain;
+
+	if (!domain)
+		return -EINVAL;
+	smmu_domain = qcom_to_smmu_domain(domain);
+	/* model 0/1 = stall disabled/enabled (QCOM_IOMMU_FAULT_MODEL_NO_STALL=0) */
+	if (smmu_domain->smmu)
+		qcom_adreno_smmu_set_stall(smmu_domain, fault_model != 0);
+	return 0;
+}
+EXPORT_SYMBOL_GPL(qcom_iommu_set_fault_model);
+
+int qcom_iommu_set_secure_vmid(struct iommu_domain *domain, int vmid)
+{
+	return -EOPNOTSUPP;
+}
+EXPORT_SYMBOL_GPL(qcom_iommu_set_secure_vmid);
+
+int qcom_skip_tlb_management(struct device *dev, bool skip)
+{
+	return 0;
+}
+EXPORT_SYMBOL_GPL(qcom_skip_tlb_management);

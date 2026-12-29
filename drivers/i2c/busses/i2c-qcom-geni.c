@@ -12,6 +12,7 @@
 #include <linux/io.h>
 #include <linux/module.h>
 #include <linux/of.h>
+#include <linux/of_platform.h>
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
 #include <linux/soc/qcom/geni-se.h>
@@ -779,6 +780,24 @@ static int geni_i2c_probe(struct platform_device *pdev)
 
 	gi2c->se.dev = dev;
 	gi2c->se.wrapper = dev_get_drvdata(dev->parent);
+	if (!gi2c->se.wrapper && dev->of_node) {
+		struct device_node *wrap_np = of_parse_phandle(dev->of_node,
+							       "qcom,wrapper-core", 0);
+
+		if (wrap_np) {
+			struct platform_device *wrap_pdev = of_find_device_by_node(wrap_np);
+
+			of_node_put(wrap_np);
+			if (!wrap_pdev)
+				return -EPROBE_DEFER;
+			gi2c->se.wrapper = platform_get_drvdata(wrap_pdev);
+			put_device(&wrap_pdev->dev);
+			if (!gi2c->se.wrapper)
+				return -EPROBE_DEFER;
+		}
+	}
+	if (!gi2c->se.wrapper)
+		return -ENODEV;
 	gi2c->se.base = devm_platform_ioremap_resource(pdev, 0);
 	if (IS_ERR(gi2c->se.base))
 		return PTR_ERR(gi2c->se.base);
@@ -792,6 +811,8 @@ static int geni_i2c_probe(struct platform_device *pdev)
 	}
 
 	gi2c->se.clk = devm_clk_get(dev, "se");
+	if (PTR_ERR(gi2c->se.clk) == -ENOENT)
+		gi2c->se.clk = devm_clk_get(dev, "se-clk");
 	if (IS_ERR(gi2c->se.clk) && !has_acpi_companion(dev))
 		return PTR_ERR(gi2c->se.clk);
 
@@ -1043,6 +1064,7 @@ static const struct geni_i2c_desc i2c_master_hub = {
 
 static const struct of_device_id geni_i2c_dt_match[] = {
 	{ .compatible = "qcom,geni-i2c" },
+	{ .compatible = "qcom,i2c-geni" },
 	{ .compatible = "qcom,geni-i2c-master-hub", .data = &i2c_master_hub },
 	{}
 };
